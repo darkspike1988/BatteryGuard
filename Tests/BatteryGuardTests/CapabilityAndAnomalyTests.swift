@@ -71,4 +71,17 @@ struct CapabilityAndAnomalyTests {
         var discharging = status(percent: 60); discharging.state = .discharging
         #expect(BGChargeAnomaly.evaluate(status: discharging, config: BGConfig(), inputWatts: 0.2, batteryWatts: -8, now: now).isEmpty)
     }
+
+    /// Über dem macOS-Limit entlädt die Firmware am Netzteil, auch wenn das Profil höher liegt.
+    @Test func missingExternalPowerRespectsTheLowerOfProfileAndMacOSLimit() {
+        func evaluate(percent: Int, profile: Int?, native: Int?) -> [BGChargeAnomaly] {
+            var current = status(percent: percent, limit: profile)
+            current.nativeChargeLimit = native
+            return BGChargeAnomaly.evaluate(status: current, config: BGConfig(), inputWatts: 0.2, batteryWatts: -8, now: now)
+        }
+        #expect(!evaluate(percent: 85, profile: 90, native: 80).contains(.externalPowerMissing))
+        #expect(!evaluate(percent: 70, profile: 60, native: 80).contains(.externalPowerMissing))
+        #expect(!evaluate(percent: 85, profile: nil, native: 80).contains(.externalPowerMissing))
+        #expect(evaluate(percent: 75, profile: 90, native: 80) == [.externalPowerMissing])
+    }
 }

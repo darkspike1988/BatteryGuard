@@ -3,8 +3,8 @@ import UserNotifications
 import BatteryGuardShared
 
 /// Jede Auffälligkeit höchstens einmal melden, bis sie verschwindet. „Netzteil liefert keinen Strom“
-/// erst nach zwei Messungen in Folge: Im Hintergrund sieht die Prüfung einzelne Messwerte, und ein
-/// einzelner, etwa direkt nach dem Anstecken, belegt noch nichts.
+/// erst nach zwei Messungen in Folge mit mindestens 10 s Abstand: Im Hintergrund sieht die Prüfung einzelne
+/// Messwerte, und ein einzelner, etwa direkt nach dem Anstecken, belegt noch nichts.
 struct AnomalyNotificationPolicy {
     private var notified: Set<String> = []
     private var firstMissingPowerSample: Date?
@@ -14,9 +14,10 @@ struct AnomalyNotificationPolicy {
         var confirmed = anomalies
         if !anomalies.contains(.externalPowerMissing) {
             firstMissingPowerSample = nil
-        } else if firstMissingPowerSample == nil || firstMissingPowerSample == sampledAt {
-            firstMissingPowerSample = sampledAt
-            confirmed.removeAll { $0 == .externalPowerMissing }
+        } else {
+            firstMissingPowerSample = firstMissingPowerSample ?? sampledAt
+            let gap = firstMissingPowerSample.flatMap { sampledAt?.timeIntervalSince($0) } ?? 0
+            if gap < 10 { confirmed.removeAll { $0 == .externalPowerMissing } }
         }
         let new = confirmed.filter { !notified.contains(Self.key($0)) }
         notified = Set(confirmed.map(Self.key))

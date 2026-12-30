@@ -26,7 +26,9 @@ public enum BGChargeAnomaly: Equatable, Sendable {
             result.append(.overLimit(percent: status.percent, limit: limit))
         }
         // Firmware-Entladung über dem Limit sieht genauso aus; nur unterhalb des Ziels melden.
-        let belowTarget = status.effectiveUpperLimit.map { status.percent < $0 } ?? true
+        // Liegt das macOS-Limit unter dem Profil, entlädt die Firmware schon ab dort.
+        let target = [status.effectiveUpperLimit, status.nativeChargeLimit].compactMap { $0 }.min()
+        let belowTarget = target.map { status.percent < $0 } ?? true
         if status.state != .discharging, belowTarget, let input = inputWatts, input < 1,
            let battery = batteryWatts, battery < -1 {
             result.append(.externalPowerMissing)
