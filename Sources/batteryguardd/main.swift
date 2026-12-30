@@ -394,27 +394,26 @@ final class DaemonRunner: @unchecked Sendable {
         watchdogTimer = timer
     }
 
-    /// Schalter und LED wie bei `--restore`, aber an allen Sperren des hängenden Threads vorbei: neuer
-    /// `SMCClient` statt `.shared` und ohne `BatteryController`.
+    /// Wiederherstellung an allen Sperren des hängenden Threads vorbei: neuer `SMCClient` statt `.shared`,
+    /// ohne `BatteryController` und mit eigenem `ClamshellSleepGuard`.
     private static func restoreAfterStall(dryRun: Bool) {
-        // `write` statt `fputs`: Die stdio-Sperre kann beim hängenden Thread liegen.
-        func report(_ message: String) {
+        StallRecovery.restoreHardware(dryRun: dryRun, hardware: {
+            let smc = SMCClient()
+            return smc.open() ? smc : nil
+        }, sleepGuard: ClamshellSleepGuard(), report: { message in
+            // `write` statt `fputs`: Die stdio-Sperre kann beim hängenden Thread liegen.
             let line = "[\(ISO8601DateFormatter().string(from: Date()))] [batteryguardd] Wächter: \(message)\n"
             _ = line.withCString { write(STDERR_FILENO, $0, strlen($0)) }
-        }
-        report("Seit über \(Int(TickWatchdog.limit)) s kein Durchlauf – Dienst wird beendet und von launchd neu gestartet.")
-        guard !dryRun else { return }
-        let smc = SMCClient()
-        guard smc.open() else {
-            report("AppleSMC nicht erreichbar; Laden und Netzteil wurden nicht zurückgesetzt.")
-            return
-        }
-        report(smc.restoreSwitchesAndLED().switches ? "Laden an, Netzteil verbunden."
-            : "Laden und Netzteil konnten nicht vollständig zurückgesetzt werden.")
+        })
     }
 
     func startDaemon() {
+        // Der Wächter läuft vom Start an: Auch ein Hänger in PowerUI oder pmset vor dem ersten Durchlauf
+        // führt zum Neustart. Start und erster Durchlauf teilen sich die 300 s wacher Zeit; üblich sind Sekunden.
+        startWatchdog()
         log("batteryguardd gestartet (dryRun: \(dryRun)).")
+        // Vor allem, was hängen kann: Die Schlafsperre eines früheren Laufs darf nicht bestehen bleiben.
+        if !dryRun { clamshellSleep.recoverAfterCrash(logger: { [weak self] in self?.log($0) }) }
         ensureEnvironment()
 
         if !dryRun {
@@ -433,7 +432,6 @@ final class DaemonRunner: @unchecked Sendable {
         detectedSMCKeys = controller.smc.detectSupportedKeys()
         log("Erkannte SMC-Schlüssel: \(detectedSMCKeys.isEmpty ? "keine" : detectedSMCKeys.joined(separator: ", "))")
         refreshCapabilities()
-        if !dryRun { clamshellSleep.recoverAfterCrash(logger: { [weak self] in self?.log($0) }) }
         let capability = controller.smc.chargeCapability()
         log("Fähigkeitstest: " + capability.keys.sorted { $0.key < $1.key }
             .filter { $0.value != .absent }.map { "\($0.key)=\($0.value.rawValue)" }.joined(separator: ", "))
@@ -477,8 +475,7 @@ final class DaemonRunner: @unchecked Sendable {
         registerDisplayNotifications()
         if !dryRun { registerSoCDemandNotifications() }
 
-        // Initialer Tick; der Wächter läuft schon, falls bereits dieser hängt.
-        startWatchdog()
+        // Initialer Tick
         tick()
 
         // Timer alle 20 Sekunden

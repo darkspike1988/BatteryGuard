@@ -37,4 +37,25 @@ enum StallRecovery {
         _ = done.wait(timeout: end)
         exit(70)
     }
+
+    /// Vor dem Beenden: Schalter und LED wie bei `--restore`, dann die Schlafsperre wie nach einem Absturz.
+    /// Protokolliert wird erst danach, damit ein blockiertes Log-Volume die Hardware nicht aufhält.
+    /// `hardware` liefert nil, wenn AppleSMC nicht erreichbar ist.
+    static func restoreHardware(dryRun: Bool, hardware: () -> ChargeHardware?, sleepGuard: ClamshellSleepGuard,
+                                report: (String) -> Void) {
+        var notes = ["Seit über \(Int(TickWatchdog.limit)) s kein Durchlauf – Dienst wird beendet und von launchd neu gestartet."]
+        if !dryRun {
+            if let smc = hardware() {
+                notes.append(smc.restoreSwitchesAndLED().switches ? "Laden an, Netzteil verbunden."
+                    : "Laden und Netzteil konnten nicht vollständig zurückgesetzt werden.")
+            } else {
+                notes.append("AppleSMC nicht erreichbar; Laden und Netzteil wurden nicht zurückgesetzt.")
+            }
+            // Der Logger meldet sich nur, wenn eine Marker-Datei da war.
+            var lockFound = false
+            let lifted = sleepGuard.recoverAfterCrash(logger: { _ in lockFound = true })
+            if lockFound { notes.append(lifted ? "Schlafsperre aufgehoben." : "Schlafsperre konnte nicht aufgehoben werden.") }
+        }
+        notes.forEach(report)
+    }
 }
