@@ -44,12 +44,18 @@ final class ClamshellSleepGuard {
 
     init(driver: Driver = .system) { self.driver = driver }
 
-    /// Beim Dienststart: eine vom letzten Lauf hinterlassene Schlafsperre aufheben.
-    func recoverAfterCrash(logger: (String) -> Void) {
-        guard driver.markerExists() else { return }
-        _ = driver.setSleepDisabled(false)
+    /// Beim Dienststart und bei `--restore`: eine hinterlassene Schlafsperre aufheben. False, wenn
+    /// sie bestehen bleibt; dann bleibt auch der Marker für den nächsten Versuch.
+    @discardableResult
+    func recoverAfterCrash(logger: (String) -> Void) -> Bool {
+        guard driver.markerExists() else { return true }
+        guard driver.setSleepDisabled(false) else {
+            logger("Schlafsperre aus einem früheren Lauf konnte nicht aufgehoben werden.")
+            return false
+        }
         driver.setMarker(false)
         logger("Schlafsperre aus einem früheren Lauf aufgehoben.")
+        return true
     }
 
     func reconcile(wanted: Bool, pluggedIn: Bool, lidClosed: Bool?, externalDisplay: Bool = false,
@@ -82,11 +88,15 @@ final class ClamshellSleepGuard {
 
     func release(dryRun: Bool = false, logger: (String) -> Void = { _ in }) {
         guard isActive else { return }
+        isActive = false
         if !dryRun {
-            _ = driver.setSleepDisabled(false)
+            // Scheitert das, bleibt der Marker, damit Dienststart oder `--restore` es erneut versuchen.
+            guard driver.setSleepDisabled(false) else {
+                logger("Schlafsperre konnte nicht aufgehoben werden.")
+                return
+            }
             driver.setMarker(false)
         }
-        isActive = false
         logger("Schlafsperre aufgehoben.")
     }
 }

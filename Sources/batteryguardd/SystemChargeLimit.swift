@@ -144,7 +144,9 @@ final class SystemChargeLimitController {
         // Das Original stammt aus den Systemeinstellungen (80–100 %); `setMCLLimit:` lehnt Werte darunter ab.
         guard let original = originalLimit.map({ min(max($0, BGNativeLimitAdvice.nativeMinimum), 100) }) else { return true }
         if dryRun { logger?("[DRY-RUN] macOS-Limit würde auf \(original) % zurückgesetzt"); return true }
-        let restored = driver.currentLimit() == original || (driver.setLimit(original) && driver.currentLimit() == original)
+        // Ohne gesetztes Limit meldet macOS keinen Wert; das entspricht 100 %.
+        let restored = driver.currentLimit() == original
+            || (driver.setLimit(original) && (driver.currentLimit() ?? 100) == original)
         if restored { try? FileManager.default.removeItem(atPath: ownershipPath) }
         logger?("macOS-Limit auf ursprüngliche \(original) % \(restored ? "zurückgesetzt" : "nicht zurückgesetzt")")
         return restored
@@ -170,16 +172,27 @@ final class SystemChargeLimitController {
             return false
         }
         if driver.currentLimit() == limit { return true }
-        if !dryRun, originalLimit == nil, let current = driver.currentLimit(),
-           let data = try? JSONEncoder().encode(current) {
-            FileManager.default.createFile(atPath: ownershipPath, contents: data)
-        }
         if dryRun {
             logger?("[DRY-RUN] macOS-Limit würde auf \(limit) % gesetzt")
             return true
         }
-        let success = offered ? driver.setLimit(limit) && driver.currentLimit() == limit
-                              : driver.setLimitDirect(limit) && driver.currentLimit() == limit
+        // Ohne gemerktes Original ließe sich das Limit des Nutzers nie zurückgeben: dann nichts ändern.
+        let recordsOriginal = originalLimit == nil
+        if recordsOriginal {
+            do {
+                try JSONEncoder().encode(driver.currentLimit() ?? 100)
+                    .write(to: URL(fileURLWithPath: ownershipPath), options: .atomic)
+            } catch {
+                logger?("Ursprüngliches macOS-Limit nicht gespeichert, Limit bleibt unverändert: \(error.localizedDescription)")
+                return false
+            }
+        }
+        let accepted = offered ? driver.setLimit(limit) : driver.setLimitDirect(limit)
+        // Von `setMCLLimit:` abgelehnt heißt: nichts geändert. Eine eben angelegte Merkdatei bliebe sonst liegen und
+        // sperrte womöglich für immer die Deinstallation. Ein direkt geschriebener Wert kann dagegen noch wirken.
+        if offered && !accepted && recordsOriginal { try? FileManager.default.removeItem(atPath: ownershipPath) }
+        // Wie beim Zurücksetzen: Nach „100“ darf macOS auch keinen Wert melden.
+        let success = accepted && (driver.currentLimit() ?? 100) == limit
         logger?("macOS-Limit: \(offered ? "setMCLLimit" : "mclLimitValue")(\(limit)) => \(success ? "ok" : "failed")")
         return success
     }

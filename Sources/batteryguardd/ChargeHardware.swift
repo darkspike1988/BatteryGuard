@@ -12,4 +12,14 @@ protocol ChargeHardware: AnyObject {
     @discardableResult func restoreNormal() -> Bool
 }
 
+extension ChargeHardware {
+    /// Laden an, Adapter an, LED auf Automatik; Schalter und LED getrennt gemeldet.
+    func restoreSwitchesAndLED() -> (switches: Bool, led: Bool) {
+        let adapter = !hasDischargeControl || setAdapterConnected(true)
+        let charging = !hasChargeControl || setChargingEnabled(true)
+        let led = !keyExists("ACLC") || setMagSafeLED(.auto)
+        return (adapter && charging, led)
+    }
+}
+
 extension SMCClient: ChargeHardware {}

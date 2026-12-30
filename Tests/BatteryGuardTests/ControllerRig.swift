@@ -9,13 +9,15 @@ final class FakeChargeHardware: ChargeHardware {
     var chargingEnabled = true
     var adapterConnected = true
     var writesSucceed = true
+    var hasMagSafeLED = false
+    var ledWritesSucceed = true
 
     init(chargeControl: Bool = true, dischargeControl: Bool = true) {
         hasChargeControl = chargeControl
         hasDischargeControl = dischargeControl
     }
 
-    func keyExists(_ key: String) -> Bool { false }
+    func keyExists(_ key: String) -> Bool { hasMagSafeLED && key == "ACLC" }
     func verifyChargingEnabled(_ expected: Bool) -> SMCClient.ControlReadback {
         chargingEnabled == expected ? .matches : .drift
     }
@@ -30,7 +32,7 @@ final class FakeChargeHardware: ChargeHardware {
         if writesSucceed { adapterConnected = connected }
         return writesSucceed
     }
-    func setMagSafeLED(_ color: SMCClient.MagSafeColor) -> Bool { writesSucceed }
+    func setMagSafeLED(_ color: SMCClient.MagSafeColor) -> Bool { writesSucceed && ledWritesSucceed }
     func restoreNormal() -> Bool {
         if writesSucceed { chargingEnabled = true; adapterConnected = true }
         return writesSucceed
@@ -43,6 +45,14 @@ final class ControllerRig {
     final class Limit: @unchecked Sendable {
         var current = 100
         var steps = [80, 85, 90, 95, 100]
+        /// Jeder Schreibversuch, auch ein abgelehnter.
+        var writes: [Int] = []
+        var accepts = true
+        func set(_ value: Int) -> Bool {
+            writes.append(value)
+            if accepts { current = value }
+            return accepts
+        }
     }
 
     let hardware: FakeChargeHardware
@@ -65,8 +75,8 @@ final class ControllerRig {
         let systemLimit = SystemChargeLimitController(driver: .init(
             availableLimits: { limit.steps },
             currentLimit: { limit.current },
-            setLimit: { limit.current = $0; return true },
-            setLimitDirect: { limit.current = $0; return true }),
+            setLimit: { limit.set($0) },
+            setLimitDirect: { limit.set($0) }),
             ownershipPath: directory.appendingPathComponent("original.json").path)
         self.limit = limit
         self.hardware = hardware

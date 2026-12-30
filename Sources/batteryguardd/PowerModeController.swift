@@ -77,6 +77,9 @@ final class PowerModeController {
 
     var highPowerModeSupported: Bool { powerModeSupported }
 
+    /// Werte von vor B-Guards erstem Eingriff, die noch nicht zurückgesetzt sind.
+    var hasSavedLevels: Bool { driver.loadSaved() != nil }
+
     /// Liest die Abschnitte „Battery Power:“ und „AC Power:“ aus `pmset -g custom`.
     /// `powermode` hat Vorrang vor `lowpowermode`, falls der Mac beides meldet.
     static func levels(inCustomSettings output: String) -> [Source: Level]? {

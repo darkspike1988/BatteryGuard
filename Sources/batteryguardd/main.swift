@@ -172,7 +172,8 @@ final class DaemonRunner: @unchecked Sendable {
 
         if !dryRun {
             wakeUntilLimit.reconcile(config: config, battery: battery, now: now,
-                controlSupported: (controller.smc.hasChargeControl || decision.systemChargeLimit != nil) && decision.state != .unsupported)
+                controlSupported: (controller.smc.hasChargeControl || decision.systemChargeLimit != nil
+                    || decision.releasesSystemLimit) && decision.state != .unsupported)
         }
         dischargeSleep.reconcile(config: config, state: decision.state, now: now, dryRun: dryRun)
         if !isOnce {
@@ -203,7 +204,9 @@ final class DaemonRunner: @unchecked Sendable {
         status.measurements = battery.measurements
         status.nativeChargeLimit = controller.smc.readNativeChargeLimit()
         status.effectiveLowerLimit = effective.lowerLimit
-        status.effectiveUpperLimit = decision.effectiveTargetPercent ?? decision.systemChargeLimit ?? (effective.chargeToFullOnce ? 100 : effective.upperLimit)
+        // Ist das Limit freigegeben, gilt das eigene macOS-Limit des Nutzers, nicht das Profil.
+        status.effectiveUpperLimit = decision.releasesSystemLimit ? controller.systemLimit.currentLimit() ?? 100
+            : decision.effectiveTargetPercent ?? decision.systemChargeLimit ?? (effective.chargeToFullOnce ? 100 : effective.upperLimit)
         status.externalDisplayConnected = desktop.externalDisplayConnected
         status.lidClosed = desktop.lidClosed
         status.adapterDisconnectAllowed = desktop.allowsAdapterDisconnect
@@ -449,7 +452,10 @@ final class DaemonRunner: @unchecked Sendable {
 
 let args = ProcessInfo.processInfo.arguments
 
-if args.contains("--check-config-service") {
+if let option = BGDaemonArguments.unknownOption(in: args) {
+    fputs("Unbekannte Option: \(option)\n\(BGDaemonArguments.usage)\n", stderr)
+    exit(64)
+} else if args.contains("--check-config-service") {
     do {
         _ = try BGConfigClient.read()
         print("Sicherer Einstellungsdienst erreichbar; Benutzerprüfung erfolgreich.")
@@ -479,10 +485,8 @@ if args.contains("--check-config-service") {
     exit(0)
 } else if args.contains("--restore") {
     let smc = SMCClient.shared
-    _ = smc.open()
-    let restored = smc.restoreNormal()
-    // Von B-Guard umgestellte Energiemodi gehen auf den Wert vor dem ersten Eingriff zurück.
-    PowerModeController().restoreSaved(dryRun: false, logger: { print($0) })
+    let restored = BGDaemonRestore.run(hardware: smc.open() ? smc : nil, sleepGuard: ClamshellSleepGuard(),
+        powerMode: PowerModeController(), log: { print($0) }, warn: { fputs("\($0)\n", stderr) })
     guard restored else {
         fputs("Normalbetrieb konnte nicht vollständig wiederhergestellt werden.\n", stderr)
         exit(1)
