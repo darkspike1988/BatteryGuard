@@ -124,7 +124,56 @@ struct RestoreTests {
         sleep.writable = false
         guardian.release()
         #expect(sleep.marker && sleep.disabled)
-        #expect(!guardian.isActive)
+        #expect(guardian.isActive)
+    }
+
+    /// Stirbt der Dienst zwischen beiden Schritten, muss die Marker-Datei schon liegen.
+    @Test func theMarkerIsWrittenBeforeTheSleepLockAndRemovedIfSettingFails() {
+        var marker = false
+        var accepts = true
+        var markerWhenSet: [Bool] = []
+        let guardian = ClamshellSleepGuard(driver: .init(setSleepDisabled: { _ in
+            markerWhenSet.append(marker)
+            return accepts
+        }, sleepNow: {}, markerExists: { marker }, setMarker: { marker = $0 }))
+        guardian.reconcile(wanted: true, pluggedIn: true, lidClosed: false, dryRun: false, logger: { _ in })
+        #expect(markerWhenSet == [true])
+        #expect(marker && guardian.isActive)
+        guardian.release()
+        accepts = false
+        guardian.reconcile(wanted: true, pluggedIn: true, lidClosed: false, dryRun: false, logger: { _ in })
+        #expect(!marker && !guardian.isActive)
+    }
+
+    @Test(arguments: [true, false])
+    func aFailedReleaseIsNotLoggedAsSuccessAndRetriedOnALaterTick(pluggedIn: Bool) {
+        let sleep = SleepState()
+        let guardian = sleep.guardian
+        var messages: [String] = []
+        func tick(wanted: Bool, pluggedIn: Bool) {
+            guardian.reconcile(wanted: wanted, pluggedIn: pluggedIn, lidClosed: true, dryRun: false,
+                               logger: { messages.append($0) })
+        }
+        tick(wanted: true, pluggedIn: true)
+        sleep.writable = false
+        messages = []
+        tick(wanted: false, pluggedIn: pluggedIn)
+        #expect(messages == ["Schlafsperre konnte nicht aufgehoben werden."])
+        #expect(sleep.marker && sleep.disabled)
+        sleep.writable = true
+        tick(wanted: false, pluggedIn: pluggedIn)
+        #expect(!sleep.marker && !sleep.disabled && !guardian.isActive)
+        #expect(messages.contains("Schlafsperre aufgehoben."))
+    }
+
+    @Test func aFailedRecoveryAtStartIsRetriedOnALaterTick() {
+        let sleep = SleepState()
+        sleep.writable = false
+        let guardian = sleep.guardian
+        #expect(!guardian.recoverAfterCrash(logger: { _ in }))
+        sleep.writable = true
+        guardian.reconcile(wanted: false, pluggedIn: true, lidClosed: false, dryRun: false, logger: { _ in })
+        #expect(!sleep.marker && !sleep.disabled)
     }
 
     @Test func restoreFailsWhilePowerModesArePending() {
