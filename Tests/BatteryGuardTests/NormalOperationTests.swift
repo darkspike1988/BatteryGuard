@@ -5,6 +5,42 @@ import BatteryGuardShared
 @testable import BatteryGuard
 @testable import batteryguardd
 
+/// Nachbildung von AppleSMC unterhalb von `SMCClient`: Register, Abfragefehler, Erreichbarkeit.
+private final class FakeSMC {
+    var registers: [String: [UInt8]]
+    var reachable = true
+    /// Abfragen dieser Schlüssel scheitern: mit `failureCode` als SMC-Ergebnis, sonst als IOKit-Fehler.
+    var failing: Set<String> = []
+    var failureCode: UInt8?
+    var calls = 0
+    var writes = 0
+
+    init(_ registers: [String: [UInt8]]) { self.registers = registers }
+
+    var transport: SMCClient.Transport {
+        SMCClient.Transport(open: { self.reachable ? 1 : nil }, close: { _ in }, call: { _, input, output in
+            self.calls += 1
+            let name = String(decoding: [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: input.key >> $0) },
+                              as: UTF8.self)
+            if self.failing.contains(name) {
+                guard let code = self.failureCode else { return KERN_FAILURE }
+                output.result = code
+                return KERN_SUCCESS
+            }
+            guard let value = self.registers[name] else { output.result = 0x84; return KERN_SUCCESS }
+            switch input.data8 {
+            case 9: output.keyInfo.dataSize = UInt32(value.count)
+            case 5: withUnsafeMutableBytes(of: &output.bytes) { $0.copyBytes(from: value) }
+            case 6:
+                self.writes += 1
+                self.registers[name] = withUnsafeBytes(of: input.bytes) { Array($0.prefix(value.count)) }
+            default: return KERN_FAILURE
+            }
+            return KERN_SUCCESS
+        })
+    }
+}
+
 /// „Alles auf Normalbetrieb“ und die Warnung vor anderen Ladeprogrammen.
 @MainActor
 struct NormalOperationTests {
@@ -291,6 +327,89 @@ struct NormalOperationTests {
         for record in BGOpenRecord.allCases {
             #expect(script.contains(record.rawValue), "\(record)")
         }
+    }
+
+    // MARK: - AppleSMC nicht erreichbar
+
+    /// Nicht zu verwechseln mit „kein Schalter vorhanden“: Ohne Antwort sieht es nur so aus.
+    @Test func unreachableHardwareIsNeverReleased() {
+        var off = BGConfig(); off.enabled = false
+        for mode in BGMode.allCases {
+            var config = off; config.mode = mode
+            let rig = ControllerRig(chargeControl: false, dischargeControl: false)
+            rig.hardware.switchesKnown = false
+            #expect(!released(rig.step(config, ControllerRig.battery(50))), "\(mode)")
+            rig.hardware.switchesKnown = true
+            #expect(released(rig.step(config, ControllerRig.battery(50))), "\(mode)")
+        }
+    }
+
+    @Test func unreachableAppleSMCProvesNothingAndCachesNothing() {
+        let fake = FakeSMC(["CHTE": [0, 0, 0, 0], "CHIE": [0]])
+        fake.reachable = false
+        let smc = SMCClient(transport: fake.transport)
+        #expect(!smc.switchesKnown)
+        #expect(!smc.hasChargeControl && !smc.hasDischargeControl)
+        fake.reachable = true
+        #expect(smc.hasChargeControl && smc.hasDischargeControl)
+        #expect(smc.switchesKnown)
+    }
+
+    /// IOKit-Fehler (nil) und SMC-Fehler außer „nicht gefunden“, etwa eine Kollision auf dem Bus.
+    @Test func aFailedKeyQueryIsNotCachedAsAbsent() {
+        for code: UInt8? in [nil, 0x01, 0x80] {
+            let fake = FakeSMC(["CHTE": [0, 0, 0, 0]])
+            fake.failing = ["CHTE"]
+            fake.failureCode = code
+            let smc = SMCClient(transport: fake.transport)
+            #expect(!smc.hasChargeControl, "\(String(describing: code))")
+            #expect(!smc.switchesKnown, "\(String(describing: code))")
+            fake.failing = []
+            #expect(smc.hasChargeControl, "\(String(describing: code))")
+            #expect(smc.switchesKnown, "\(String(describing: code))")
+        }
+    }
+
+    @Test func aMissingKeyIsADefiniteAnswerAskedOnce() {
+        let fake = FakeSMC([:])
+        let smc = SMCClient(transport: fake.transport)
+        #expect(smc.switchesKnown)
+        #expect(!smc.hasChargeControl && !smc.hasDischargeControl)
+        let calls = fake.calls
+        _ = smc.chargeCapability()
+        #expect(smc.switchesKnown)
+        #expect(fake.calls == calls)
+    }
+
+    /// Der Schreibtest läuft je Schlüssel nur einmal, auch wenn eine andere Abfrage dauerhaft scheitert.
+    @Test func answeredKeysAreNotProbedAgain() {
+        let fake = FakeSMC(["CHTE": [0, 0, 0, 0]])
+        fake.failing = ["CH0B"]
+        let smc = SMCClient(transport: fake.transport)
+        #expect(smc.hasChargeControl)
+        #expect(smc.hasChargeControl)
+        #expect(fake.writes == 1)
+    }
+
+    @Test func aRestartedDaemonWithoutAppleSMCNeverReportsReleased() {
+        let fake = FakeSMC(["CHTE": [1, 0, 0, 0]])
+        fake.reachable = false
+        let controller = BatteryController(smc: SMCClient(transport: fake.transport),
+            systemLimit: SystemChargeLimitController(
+                driver: .init(availableLimits: { nil }, currentLimit: { nil }, setLimit: { _ in false }),
+                ownershipPath: "/nonexistent/system-limit-original.json"))
+        var off = BGConfig(); off.enabled = false
+        func step() -> ControllerDecision {
+            controller.step(config: off, battery: ControllerRig.battery(50), dryRun: false,
+                desktop: .init(externalDisplayConnected: false, lidClosed: false, allowsAdapterDisconnect: true))
+        }
+        let blind = step()
+        #expect(!released(blind))
+        #expect(blind.chargingEnabled && blind.adapterConnected)
+        #expect(fake.registers["CHTE"] == [1, 0, 0, 0])
+        fake.reachable = true
+        #expect(released(step()))
+        #expect(fake.registers["CHTE"] == [0, 0, 0, 0])
     }
 
     // MARK: - Bestätigung in der App

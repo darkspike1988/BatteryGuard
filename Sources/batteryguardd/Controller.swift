@@ -711,6 +711,8 @@ public final class BatteryController: @unchecked Sendable {
         var result = decision
         result.released = !dryRun && !config.enabled && !limitRestoreFailed
             && decision.chargingEnabled && decision.adapterConnected
+            // Vor den Schaltern: Ohne Antwort des SMC sähe jeder wie „nicht vorhanden“ aus.
+            && hardware.switchesKnown
             && (!hardware.hasChargeControl || lastAppliedCharging == true)
             && (!hardware.hasDischargeControl || lastAppliedAdapter == true)
         return result

@@ -3,6 +3,9 @@
 protocol ChargeHardware: AnyObject {
     var hasChargeControl: Bool { get }
     var hasDischargeControl: Bool { get }
+    /// Ob AppleSMC erreichbar ist und jede Schalterabfrage eindeutig beantwortet hat. Erst dann heißt
+    /// „kein Schalter“, dass es nichts zurückzugeben gibt.
+    var switchesKnown: Bool { get }
     func keyExists(_ key: String) -> Bool
     func verifyChargingEnabled(_ expected: Bool) -> SMCClient.ControlReadback
     func verifyAdapterConnected(_ expected: Bool) -> SMCClient.ControlReadback
