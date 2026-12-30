@@ -52,6 +52,78 @@ struct SleepFixTests {
         #expect(rig.hardware.adapterConnected)
     }
 
+    @Test func sleepUsesTheDesktopProfileLikeTheTick() {
+        let rig = ControllerRig()
+        rig.externalDisplayConnected = true
+        var config = BGConfig()
+        config.lowerLimit = 75
+        config.upperLimit = 80
+        config.desktopProfileEnabled = true
+        config.desktopProfile = .desk // 45–50 %
+        rig.sleep(config, ControllerRig.battery(50))
+        #expect(!rig.hardware.chargingEnabled)
+    }
+
+    @Test func sleepUsesTheDesktopProfileForTheSystemLimit() {
+        let rig = ControllerRig(chargeControl: false)
+        rig.externalDisplayConnected = true
+        var config = limitModeStoppingInSleep(upper: 90)
+        config.desktopProfileEnabled = true
+        config.desktopProfile = .everyday // 75–80 %
+        rig.sleep(config, ControllerRig.battery(88))
+        #expect(rig.limit.current == 80)
+    }
+
+    @Test(arguments: [25.0, 45.0])
+    func sleepKeepsTheLowestStepWhenHot(temperatureAtLastTick: Double) {
+        let rig = ControllerRig(chargeControl: false, dischargeControl: false)
+        var config = limitModeStoppingInSleep(upper: 90)
+        config.heatProtectionCelsius = 40
+        rig.step(config, ControllerRig.battery(84, temperature: temperatureAtLastTick))
+        rig.sleep(config, ControllerRig.battery(84, temperature: 45))
+        #expect(rig.limit.current == 80)
+    }
+
+    @Test func sleepDoesNotRaiseAValueThatHeatProtectionHolds() {
+        let rig = ControllerRig(chargeControl: false, dischargeControl: false)
+        var config = limitModeStoppingInSleep(upper: 90)
+        config.allowLimitsBelowSystemMinimum = true
+        config.heatProtectionCelsius = 40
+        rig.step(config, ControllerRig.battery(60, temperature: 45))
+        rig.sleep(config, ControllerRig.battery(63, temperature: 45))
+        #expect(rig.limit.current == 60)
+    }
+
+    @Test func sleepKeepsTheChargeLockWhileHotInMacOSLimitMode() {
+        let rig = ControllerRig()
+        var config = BGConfig()
+        config.mode = .systemLimit
+        config.heatProtectionCelsius = 40
+        rig.step(config, ControllerRig.battery(60, temperature: 45))
+        rig.sleep(config, ControllerRig.battery(60, plugged: false, temperature: 45))
+        #expect(!rig.hardware.chargingEnabled && rig.hardware.adapterConnected)
+    }
+
+    @Test(arguments: [(percent: 40, temperature: 45.0), (percent: 82, temperature: 25.0)])
+    func sleepOnBatteryPowerDoesNotLockChargingForTheNight(percent: Int, temperature: Double) {
+        let rig = ControllerRig()
+        var config = BGConfig()
+        config.heatProtectionCelsius = 40
+        rig.sleep(config, ControllerRig.battery(percent, plugged: false, temperature: temperature))
+        #expect(rig.hardware.chargingEnabled)
+    }
+
+    @Test func raisingTheTargetBeforeSleepDoesNotStartChargingDuringDischarge() {
+        let rig = ControllerRig()
+        var config = BGConfig()
+        config.activeDischargeAboveUpper = true
+        rig.step(config, ControllerRig.battery(85))
+        #expect(!rig.hardware.adapterConnected)
+        config.upperLimit = 90
+        rig.sleep(config, ControllerRig.battery(85, plugged: false))
+        #expect(!rig.hardware.chargingEnabled && rig.hardware.adapterConnected)
+    }
+
     @Test func chargingResumesAfterSleepBetweenTheLimits() {
         let rig = ControllerRig()
         rig.step(BGConfig(), ControllerRig.battery(15))

@@ -51,6 +51,11 @@ final class ControllerRig {
     private let directory: URL
     /// Ob macOS das softwareseitige Trennen gerade zulässt (nicht bei externem Monitor).
     var allowsAdapterDisconnect = true
+    var externalDisplayConnected = false
+    private var desktop: DesktopEnvironment.Snapshot {
+        .init(externalDisplayConnected: externalDisplayConnected || !allowsAdapterDisconnect, lidClosed: false,
+              allowsAdapterDisconnect: allowsAdapterDisconnect)
+    }
 
     init(chargeControl: Bool = true, dischargeControl: Bool = true) {
         let limit = Limit()
@@ -83,13 +88,11 @@ final class ControllerRig {
 
     @discardableResult
     func step(_ config: BGConfig, _ battery: BatteryInfo) -> ControllerDecision {
-        let desktop = DesktopEnvironment.Snapshot(externalDisplayConnected: !allowsAdapterDisconnect, lidClosed: false,
-                                                  allowsAdapterDisconnect: allowsAdapterDisconnect)
         return controller.step(config: config.sanitized(), battery: battery, dryRun: false, desktop: desktop)
     }
 
     func sleep(_ config: BGConfig, _ battery: BatteryInfo) {
-        controller.prepareForSleep(config: config.sanitized(), battery: battery, dryRun: false)
+        controller.prepareForSleep(config: config.sanitized(), battery: battery, dryRun: false, desktop: desktop)
     }
 
     /// Wie `main.swift` nach dem Aufwachen.

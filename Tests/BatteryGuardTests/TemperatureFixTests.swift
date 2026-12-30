@@ -99,6 +99,15 @@ struct TemperatureFixTests {
         #expect(decision.updatedSpecialPlan != nil)
     }
 
+    @Test func anExpiredPlanDoesNotReleaseAColdBattery() {
+        var config = plan(.topUp, target: 100)
+        config.specialChargePlan = BGSpecialChargePlan(kind: .topUp, targetPercent: 100,
+            createdAt: now.addingTimeInterval(-7200), expiresAt: now.addingTimeInterval(-3600))
+        let decision = evaluate(config, percent: 40, temperature: 2)
+        #expect(!decision.chargingEnabled && decision.coldProtectionActive)
+        #expect(decision.completedSpecialRequestID != nil)
+    }
+
     @Test func coldDoesNotStopADischargePlan() {
         let decision = evaluate(plan(.discharge, target: 60), percent: 80, temperature: 2)
         #expect(decision.state == .discharging)
