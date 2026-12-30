@@ -28,6 +28,8 @@ final class DaemonRunner: @unchecked Sendable {
     private var configurationNotice: String?
     private var adapterFlaps = BGAdapterFlapCounter()
     private var lastDecisionAdapterConnected = true
+    private var watchdog: TickWatchdog?
+    private var watchdogTimer: DispatchSourceTimer?
 
     public init(controller: BatteryController = BatteryController(), dryRun: Bool = false, isOnce: Bool = false) {
         self.controller = controller
@@ -137,6 +139,8 @@ final class DaemonRunner: @unchecked Sendable {
 
     @discardableResult
     func tick() -> BGStatus {
+        // Jede Rückkehr zählt, auch die im Schlaf: Nur ein hängender Durchlauf darf den Wächter auslösen.
+        defer { watchdog?.beat(now: ProcessInfo.processInfo.systemUptime) }
         guard !sleeping else { return BGStatus() }
         if !dryRun {
             do {
@@ -371,6 +375,44 @@ final class DaemonRunner: @unchecked Sendable {
         #endif
     }
 
+    /// Wächter gegen eine hängende Regelschleife. Er läuft auf einer eigenen Warteschlange, weil der
+    /// Hauptthread hängen kann.
+    private func startWatchdog() {
+        let watchdog = TickWatchdog(now: ProcessInfo.processInfo.systemUptime)
+        self.watchdog = watchdog
+        let dryRun = self.dryRun
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "com.batteryguard.watchdog"))
+        // `deadline`, nicht `wallDeadline`: Auch der Timer steht im Schlaf still.
+        timer.schedule(deadline: .now() + 30, repeating: 30)
+        timer.setEventHandler {
+            guard watchdog.isStalled(now: ProcessInfo.processInfo.systemUptime) else { return }
+            // `_exit` leert keine Puffer und wartet so auf keine Sperre des hängenden Threads.
+            StallRecovery.run(restore: { DaemonRunner.restoreAfterStall(dryRun: dryRun) },
+                              deadline: 10, exit: { _exit($0) })
+        }
+        timer.resume()
+        watchdogTimer = timer
+    }
+
+    /// Schalter und LED wie bei `--restore`, aber an allen Sperren des hängenden Threads vorbei: neuer
+    /// `SMCClient` statt `.shared` und ohne `BatteryController`.
+    private static func restoreAfterStall(dryRun: Bool) {
+        // `write` statt `fputs`: Die stdio-Sperre kann beim hängenden Thread liegen.
+        func report(_ message: String) {
+            let line = "[\(ISO8601DateFormatter().string(from: Date()))] [batteryguardd] Wächter: \(message)\n"
+            _ = line.withCString { write(STDERR_FILENO, $0, strlen($0)) }
+        }
+        report("Seit über \(Int(TickWatchdog.limit)) s kein Durchlauf – Dienst wird beendet und von launchd neu gestartet.")
+        guard !dryRun else { return }
+        let smc = SMCClient()
+        guard smc.open() else {
+            report("AppleSMC nicht erreichbar; Laden und Netzteil wurden nicht zurückgesetzt.")
+            return
+        }
+        report(smc.restoreSwitchesAndLED().switches ? "Laden an, Netzteil verbunden."
+            : "Laden und Netzteil konnten nicht vollständig zurückgesetzt werden.")
+    }
+
     func startDaemon() {
         log("batteryguardd gestartet (dryRun: \(dryRun)).")
         ensureEnvironment()
@@ -435,7 +477,8 @@ final class DaemonRunner: @unchecked Sendable {
         registerDisplayNotifications()
         if !dryRun { registerSoCDemandNotifications() }
 
-        // Initialer Tick
+        // Initialer Tick; der Wächter läuft schon, falls bereits dieser hängt.
+        startWatchdog()
         tick()
 
         // Timer alle 20 Sekunden
