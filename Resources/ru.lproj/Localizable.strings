@@ -1333,3 +1333,4 @@
 "Erstmals sichtbar und noch nicht am Gerät abgenommen: die Auswahl „macOS-Limit“, „Einmal entladen · experimentell“, die Sperre durch IT-Vorgaben sowie Hinweise zu Apples Kalibrierung und geänderten Fähigkeiten." = "Впервые видны и ещё не проверены на устройстве: выбор «Лимит macOS», «Разрядить один раз · экспериментально», блокировка настройками ИТ и уведомления о калибровке Apple и изменённых возможностях.";
 "Ein abgebrochenes Dienstupdate startet den bisherigen Dienst wieder." = "Прерванное обновление службы снова запускает прежнюю службу.";
 "Hintergrunddienst 0.9.1 erforderlich." = "Требуется фоновая служба 0.9.1.";
+"Der Verlaufsschlüssel im Schlüsselbund fehlt, passt nicht oder wurde nicht freigegeben. Die Datei bleibt unverändert." = "Ключ истории в связке ключей отсутствует, не подходит или доступ к нему не разрешён. Файл остаётся без изменений.";

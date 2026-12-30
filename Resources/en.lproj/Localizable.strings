@@ -1333,3 +1333,4 @@
 "Erstmals sichtbar und noch nicht am Gerät abgenommen: die Auswahl „macOS-Limit“, „Einmal entladen · experimentell“, die Sperre durch IT-Vorgaben sowie Hinweise zu Apples Kalibrierung und geänderten Fähigkeiten." = "Visible for the first time and not yet accepted on hardware: the “macOS limit” choice, “Discharge once · experimental”, the lock through IT policies, and notices about Apple calibration and changed capabilities.";
 "Ein abgebrochenes Dienstupdate startet den bisherigen Dienst wieder." = "An aborted service update starts the previous service again.";
 "Hintergrunddienst 0.9.1 erforderlich." = "Background service 0.9.1 required.";
+"Der Verlaufsschlüssel im Schlüsselbund fehlt, passt nicht oder wurde nicht freigegeben. Die Datei bleibt unverändert." = "The history key in the keychain is missing, does not match or access to it was denied. The file is left unchanged.";
