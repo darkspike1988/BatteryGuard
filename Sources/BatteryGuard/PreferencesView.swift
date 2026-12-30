@@ -140,6 +140,13 @@ struct PreferencesView: View {
                 Stepper(configStore.config.coldProtectionCelsius == 0 ? L("Kälteschutz: aus")
                         : L("Kälteschutz: Laden unter %lld °C sperren", configStore.config.coldProtectionCelsius),
                         value: $configStore.config.coldProtectionCelsius, in: 0...15)
+                if statusStore.isDaemonActive && statusStore.status.temperatureProtectionIneffective(for: configStore.config) {
+                    Text("Dieser Mac hat keine separate Ladesperre: Im Modus „Automatisch“ halten Hitze- und Kälteschutz das Laden nicht an. Der Modus „macOS-Limit“ kann das, soweit dieser Mac es unterstützt.")
+                        .font(.caption).foregroundStyle(.orange)
+                    if !(statusStore.status.systemChargeLimits ?? []).isEmpty {
+                        Button("macOS-Limit-Modus einschalten") { configStore.config.mode = .systemLimit }
+                    }
+                }
                 Toggle("Laden im Schlaf angehalten lassen", isOn: $configStore.config.stopChargingWhenSleeping)
                 Text("Standardmäßig gibt B-Guard das Laden vor dem Schlaf frei. Mit dieser Option bleibt eine SMC-Ladesperre aktiv; im Modus „macOS-Limit“ wird das Limit nahe am aktuellen Ladestand gesetzt, aber nie höher als im Wachzustand. Vollladen, Reise und Top Up haben Vorrang. Hardware-Abnahme steht aus.")
                     .font(.caption).foregroundStyle(.secondary)

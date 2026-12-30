@@ -49,8 +49,8 @@ final class ControllerRig {
     let limit: Limit
     let controller: BatteryController
     private let directory: URL
-    private let desktop = DesktopEnvironment.Snapshot(externalDisplayConnected: false, lidClosed: false,
-                                                      allowsAdapterDisconnect: true)
+    /// Ob macOS das softwareseitige Trennen gerade zulässt (nicht bei externem Monitor).
+    var allowsAdapterDisconnect = true
 
     init(chargeControl: Bool = true, dischargeControl: Bool = true) {
         let limit = Limit()
@@ -83,7 +83,9 @@ final class ControllerRig {
 
     @discardableResult
     func step(_ config: BGConfig, _ battery: BatteryInfo) -> ControllerDecision {
-        controller.step(config: config.sanitized(), battery: battery, dryRun: false, desktop: desktop)
+        let desktop = DesktopEnvironment.Snapshot(externalDisplayConnected: !allowsAdapterDisconnect, lidClosed: false,
+                                                  allowsAdapterDisconnect: allowsAdapterDisconnect)
+        return controller.step(config: config.sanitized(), battery: battery, dryRun: false, desktop: desktop)
     }
 
     func sleep(_ config: BGConfig, _ battery: BatteryInfo) {

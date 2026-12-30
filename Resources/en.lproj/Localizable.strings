@@ -1301,3 +1301,4 @@
 "Dauer: %lld Minuten" = "Duration: %lld minutes";
 "Die untere Grenze liegt fünf Prozentpunkte darunter." = "The lower limit is five percentage points below.";
 "Ladelimit: %lld %%" = "Charge limit: %lld %%";
+"Dieser Mac hat keine separate Ladesperre: Im Modus „Automatisch“ halten Hitze- und Kälteschutz das Laden nicht an. Der Modus „macOS-Limit“ kann das, soweit dieser Mac es unterstützt." = "This Mac has no separate charge lock: in “Automatic” mode, heat and cold protection do not stop charging. The “macOS limit” mode can, as far as this Mac supports it.";
