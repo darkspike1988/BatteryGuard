@@ -92,6 +92,9 @@ struct SystemChargeLimitTests {
             var accept = true
         }
         let recorder = Recorder()
+        // Nie die echte Besitzdatei unter /Library lesen oder anlegen.
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("bg-limit-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: path) }
         let controller = SystemChargeLimitController(driver: .init(
             availableLimits: { [80, 85, 90, 95, 100] },
             currentLimit: { recorder.current },
@@ -99,7 +102,7 @@ struct SystemChargeLimitTests {
                 recorder.writes.append(value)
                 if recorder.accept { recorder.current = value }
                 return true
-            }))
+            }), ownershipPath: path)
         #expect(controller.apply(80, dryRun: false, logger: nil))
         #expect(recorder.writes.isEmpty)
         #expect(controller.apply(90, dryRun: false, logger: nil))

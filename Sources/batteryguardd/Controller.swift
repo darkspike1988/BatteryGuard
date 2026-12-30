@@ -491,6 +491,8 @@ public enum SleepChargePolicy: Equatable, Sendable {
 
 public final class BatteryController: @unchecked Sendable {
     public let smc: SMCClient
+    /// Alle Schaltzugriffe laufen hierüber; im Dienst ist das `smc` selbst.
+    private let hardware: ChargeHardware
     let systemLimit: SystemChargeLimitController
     private var previousDecision: ControllerDecision?
     private var lastAppliedCharging: Bool?
@@ -501,8 +503,10 @@ public final class BatteryController: @unchecked Sendable {
     private var lastHardwareCheckUptime: TimeInterval?
     private let lock = NSLock()
 
-    init(smc: SMCClient = .shared, systemLimit: SystemChargeLimitController = SystemChargeLimitController()) {
+    init(smc: SMCClient = .shared, hardware: ChargeHardware? = nil,
+         systemLimit: SystemChargeLimitController = SystemChargeLimitController()) {
         self.smc = smc
+        self.hardware = hardware ?? smc
         self.systemLimit = systemLimit
     }
 
@@ -523,16 +527,16 @@ public final class BatteryController: @unchecked Sendable {
         let uptime = ProcessInfo.processInfo.systemUptime
         if !dryRun && (lastHardwareCheckUptime.map { uptime - $0 >= 60 } ?? true) {
             lastHardwareCheckUptime = uptime
-            if smc.hasChargeControl, let expected = lastAppliedCharging {
-                let result = smc.verifyChargingEnabled(expected)
+            if hardware.hasChargeControl, let expected = lastAppliedCharging {
+                let result = hardware.verifyChargingEnabled(expected)
                 if result != .matches {
                     // Keep the logical decision: hardware drift must not reset hysteresis.
                     lastAppliedCharging = nil
                     logger?("SMC: Lade-Readback \(result == .drift ? "weicht ab" : "nicht verifizierbar") – Zielzustand wird erneut geprüft.")
                 }
             }
-            if smc.hasDischargeControl, let expected = lastAppliedAdapter {
-                let result = smc.verifyAdapterConnected(expected)
+            if hardware.hasDischargeControl, let expected = lastAppliedAdapter {
+                let result = hardware.verifyAdapterConnected(expected)
                 if result != .matches {
                     lastAppliedAdapter = nil
                     logger?("SMC: Netzteil-Readback \(result == .drift ? "weicht ab" : "nicht verifizierbar") – Zielzustand wird erneut geprüft.")
@@ -544,8 +548,8 @@ public final class BatteryController: @unchecked Sendable {
             config: config,
             battery: battery,
             previousDecision: previousDecision,
-            hasChargeControl: smc.hasChargeControl,
-            hasDischargeControl: smc.hasDischargeControl,
+            hasChargeControl: hardware.hasChargeControl,
+            hasDischargeControl: hardware.hasDischargeControl,
             allowsAdapterDisconnect: (desktop ?? DesktopEnvironment.snapshot()).allowsAdapterDisconnect,
             systemChargeLimits: config.mode == .systemLimit ? systemLimit.availableLimits() : []
         )
@@ -576,9 +580,9 @@ public final class BatteryController: @unchecked Sendable {
         }
 
         // SMC nur anpassen, wenn nicht dry-run und sich der Zielzustand geändert hat (kein Write-Spam)
-        if !dryRun && (smc.hasChargeControl || smc.hasDischargeControl || smc.keyExists("ACLC")) {
-            if smc.hasChargeControl && decision.chargingEnabled != lastAppliedCharging {
-                let success = smc.setChargingEnabled(decision.chargingEnabled)
+        if !dryRun && (hardware.hasChargeControl || hardware.hasDischargeControl || hardware.keyExists("ACLC")) {
+            if hardware.hasChargeControl && decision.chargingEnabled != lastAppliedCharging {
+                let success = hardware.setChargingEnabled(decision.chargingEnabled)
                 logger?("SMC: setChargingEnabled(\(decision.chargingEnabled)) => \(success ? "ok" : "failed")")
                 if success {
                     lastAppliedCharging = decision.chargingEnabled
@@ -587,8 +591,8 @@ public final class BatteryController: @unchecked Sendable {
                 }
             }
 
-            if smc.hasDischargeControl && decision.adapterConnected != lastAppliedAdapter {
-                let success = smc.setAdapterConnected(decision.adapterConnected)
+            if hardware.hasDischargeControl && decision.adapterConnected != lastAppliedAdapter {
+                let success = hardware.setAdapterConnected(decision.adapterConnected)
                 logger?("SMC: setAdapterConnected(\(decision.adapterConnected)) => \(success ? "ok" : "failed")")
                 if success {
                     lastAppliedAdapter = decision.adapterConnected
@@ -598,8 +602,8 @@ public final class BatteryController: @unchecked Sendable {
                 }
             }
             
-            if smc.keyExists("ACLC") && targetLED != lastAppliedMagSafeLED && targetLED != failedMagSafeLED {
-                let success = smc.setMagSafeLED(targetLED)
+            if hardware.keyExists("ACLC") && targetLED != lastAppliedMagSafeLED && targetLED != failedMagSafeLED {
+                let success = hardware.setMagSafeLED(targetLED)
                 logger?("SMC: setMagSafeLED(\(targetLED)) => \(success ? "ok" : "failed")")
                 if success {
                     lastAppliedMagSafeLED = targetLED
@@ -637,7 +641,7 @@ public final class BatteryController: @unchecked Sendable {
 
     /// Vor dem Schlaf: Freigabe oder, falls gewünscht, Laden angehalten lassen.
     public func prepareForSleep(config: BGConfig, battery: BatteryInfo, dryRun: Bool, logger: ((String) -> Void)? = nil) {
-        let policy = SleepChargePolicy.decide(config: config, battery: battery, hasChargeControl: smc.hasChargeControl,
+        let policy = SleepChargePolicy.decide(config: config, battery: battery, hasChargeControl: hardware.hasChargeControl,
             systemChargeLimits: config.mode == .systemLimit ? systemLimit.availableLimits() : [])
         switch policy {
         case .release:
@@ -647,9 +651,9 @@ public final class BatteryController: @unchecked Sendable {
             guard !dryRun else { logger?("[DRY-RUN] Schlafmodus: Laden würde angehalten bleiben"); return }
             let held: Bool = {
                 lock.lock(); defer { lock.unlock() }
-                let charging = smc.setChargingEnabled(false)
-                let adapter = !smc.hasDischargeControl || smc.setAdapterConnected(true)
-                if smc.keyExists("ACLC") { smc.setMagSafeLED(.auto) }
+                let charging = hardware.setChargingEnabled(false)
+                let adapter = !hardware.hasDischargeControl || hardware.setAdapterConnected(true)
+                if hardware.keyExists("ACLC") { hardware.setMagSafeLED(.auto) }
                 previousDecision = nil; lastAppliedCharging = nil; lastAppliedAdapter = nil; lastAppliedMagSafeLED = nil
                 return charging && adapter
             }()
@@ -688,8 +692,8 @@ public final class BatteryController: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
 
-        if smc.hasChargeControl || smc.hasDischargeControl || smc.keyExists("ACLC") {
-            let success = smc.restoreNormal()
+        if hardware.hasChargeControl || hardware.hasDischargeControl || hardware.keyExists("ACLC") {
+            let success = hardware.restoreNormal()
             logger?(success ? "SMC: Alle unterstützten Schalter auf Normalbetrieb zurückgesetzt."
                             : "SMC: Wiederherstellung mindestens eines Schalters fehlgeschlagen.")
             if !success {
