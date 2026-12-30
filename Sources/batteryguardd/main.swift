@@ -223,7 +223,7 @@ final class DaemonRunner: @unchecked Sendable {
         }
         status.highPowerModeSupported = powerMode.highPowerModeSupported
         if !isOnce && !dryRun { socPower.refreshIfDue() }
-        status.socPower = socPower.latest
+        status.socPower = socPower.fresh()
         status.capabilities = capabilities
         status.managedPolicy = managedPolicy
         status.capabilityChange = capabilityChange
@@ -353,6 +353,24 @@ final class DaemonRunner: @unchecked Sendable {
         }
     }
 
+    /// Die App meldet, dass die SoC-Leistung angezeigt wird. Gab es keinen frischen Wert, wird er
+    /// gleich nach der Messung veröffentlicht; die 30-Sekunden-Sperre verhindert eine Schleife.
+    private func registerSoCDemandNotifications() {
+        #if canImport(notify)
+        var token: Int32 = 0
+        let result = notify_register_dispatch(BGPaths.socDemandNotification, &token, .main) { [weak self] _ in
+            guard let self else { return }
+            self.socPower.noteDemand()
+            self.socPower.refreshIfDue(onFreshValue: { [weak self] in
+                DispatchQueue.main.async { _ = self?.tick() }
+            })
+        }
+        if result != UInt32(NOTIFY_STATUS_OK) {
+            logStderr("Anfragen zur SoC-Leistung können nicht empfangen werden; sie wird nicht gemessen.")
+        }
+        #endif
+    }
+
     func startDaemon() {
         log("batteryguardd gestartet (dryRun: \(dryRun)).")
         ensureEnvironment()
@@ -415,6 +433,7 @@ final class DaemonRunner: @unchecked Sendable {
 
         registerSleepWakeNotifications()
         registerDisplayNotifications()
+        if !dryRun { registerSoCDemandNotifications() }
 
         // Initialer Tick
         tick()

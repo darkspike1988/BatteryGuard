@@ -13,6 +13,8 @@ public enum BGPaths {
     public static let daemonBinary = "/usr/local/libexec/batteryguardd"
     /// Darwin-Benachrichtigung (notify(3)), die der Dienst nach jeder neuen status.json sendet.
     public static let statusNotification = "com.batteryguard.status-changed"
+    /// Darwin-Benachrichtigung der App: Die SoC-Leistung wird gerade angezeigt, der Dienst soll messen.
+    public static let socDemandNotification = "com.batteryguard.soc.demand"
 }
 
 /// Eine Versionsquelle für App, Dienst und Bundle (build-app.sh liest sie aus dieser Datei).
@@ -313,6 +315,14 @@ public struct BGStatus: Codable, Equatable, Sendable {
         percentAvailable = try c.decodeIfPresent(Bool.self, forKey: .percentAvailable)
         externalPowerAvailable = try c.decodeIfPresent(Bool.self, forKey: .externalPowerAvailable)
         awakeUntilLimitActive = try c.decodeIfPresent(Bool.self, forKey: .awakeUntilLimitActive)
+        highPowerModeSupported = try? c.decodeIfPresent(Bool.self, forKey: .highPowerModeSupported)
+        systemChargeLimits = try? c.decodeIfPresent([Int].self, forKey: .systemChargeLimits)
+        systemChargeLimit = try? c.decodeIfPresent(Int.self, forKey: .systemChargeLimit)
+        socPower = try? c.decodeIfPresent(BGSoCPower.self, forKey: .socPower)
+        capabilities = try? c.decodeIfPresent(BGCapabilities.self, forKey: .capabilities)
+        capabilityChange = try? c.decodeIfPresent(BGCapabilityChange.self, forKey: .capabilityChange)
+        appleCalibrationActive = try? c.decodeIfPresent(Bool.self, forKey: .appleCalibrationActive)
+        managedPolicy = try? c.decodeIfPresent(BGManagedPolicy.self, forKey: .managedPolicy)
         pluggedIn = try c.decodeIfPresent(Bool.self, forKey: .pluggedIn) ?? d.pluggedIn
         isChargingHardware = try c.decodeIfPresent(Bool.self, forKey: .isChargingHardware) ?? d.isChargingHardware
         state = try c.decodeIfPresent(String.self, forKey: .state).flatMap(BGChargeState.init(rawValue:)) ?? d.state

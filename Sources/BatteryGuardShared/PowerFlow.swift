@@ -96,7 +96,7 @@ public struct BGPowerFlowSample: Codable, Equatable, Sendable {
     }
 }
 
-/// SoC-Leistung aus Apples `powermetrics` (CPU, GPU, Neural Engine), vom Dienst etwa alle 30 s gemessen.
+/// SoC-Leistung aus Apples `powermetrics` (CPU, GPU, Neural Engine), vom Dienst bei Bedarf etwa alle 30 s gemessen.
 public struct BGSoCPower: Codable, Equatable, Sendable {
     public var sampledAt: Date
     public var cpuWatts: Double?

@@ -33,18 +33,27 @@ final class StatusStore: Sendable {
     func beginDiagnostics() { diagnosticsVisible = true; if !isPreview { systemDiagnostics = systemReader.read() } }
     func endDiagnostics() { diagnosticsVisible = false; systemReader.reset(); if !isPreview { systemDiagnostics = nil } }
     private let reader: @MainActor () -> BGPowerFlowSample?
+    private let preferences: UserDefaults
+    private let postSoCDemand: @MainActor () -> Void
     private var pollingTask: Task<Void, Never>?
     private var statusNotifyToken: Int32 = 0
     /// Sichtbare Fenster (Menü, Übersicht) brauchen schnelle Werte; sonst genügen die
     /// Benachrichtigungen des Dienstes plus eine seltene Sicherheitsabfrage.
     private var foregroundClients = 0
+    /// Fenster von Menü und Übersicht, die gerade zu sehen sind. `onDisappear` allein reicht dafür
+    /// nicht: Abgelegte und verdeckte Fenster behalten es aus.
+    private var visibleWindows: Set<UUID> = []
     static let foregroundInterval: Duration = .seconds(2)
     static let backgroundInterval: Duration = .seconds(60)
     var pollingInterval: Duration { foregroundClients > 0 ? Self.foregroundInterval : Self.backgroundInterval }
     var isForeground: Bool { foregroundClients > 0 }
 
-    init(startImmediately: Bool = true, reader: @escaping @MainActor () -> BGPowerFlowSample? = { PowerFlowReader.read() }) {
+    init(startImmediately: Bool = true, reader: @escaping @MainActor () -> BGPowerFlowSample? = { PowerFlowReader.read() },
+         preferences: UserDefaults = .standard,
+         postSoCDemand: @escaping @MainActor () -> Void = StatusStore.postSoCDemandNotification) {
         self.reader = reader
+        self.preferences = preferences
+        self.postSoCDemand = postSoCDemand
         refreshStatus()
         if startImmediately {
             startPolling()
@@ -77,6 +86,32 @@ final class StatusStore: Sendable {
         #endif
     }
 
+    static func postSoCDemandNotification() {
+        #if canImport(notify)
+        _ = notify_post(BGPaths.socDemandNotification)
+        #endif
+    }
+
+    func setWindowVisible(_ visible: Bool, for window: UUID) {
+        let wasVisible = !visibleWindows.isEmpty
+        if visible { visibleWindows.insert(window) } else { visibleWindows.remove(window) }
+        // Sofort melden, damit der Wert nicht erst mit der nächsten Abfrage kommt.
+        if !wasVisible && visible && isForeground { demandSoCPower() }
+    }
+
+    /// Der Dienst misst die SoC-Leistung nur auf Anfrage.
+    func demandSoCPower() {
+        postSoCDemand()
+    }
+
+    /// Sichtbares Menü oder Übersicht, sonst nur als Zusatzwert neben dem sichtbaren Menüleistensymbol.
+    private var showsSoCPower: Bool {
+        if isForeground && !visibleWindows.isEmpty { return true }
+        guard preferences.object(forKey: "bg.showMenuBarIcon") as? Bool ?? true else { return false }
+        let extras = preferences.string(forKey: MenuBarExtraItem.appStorageKey) ?? ""
+        return MenuBarExtraItem.decode(extras).contains(.socPower)
+    }
+
     /// Für die API: frischen Energiefluss lesen, auch wenn kein Fenster sichtbar ist.
     func refreshPowerFlow() {
         powerFlow = reader()
@@ -103,6 +138,8 @@ final class StatusStore: Sendable {
     func refreshStatus() {
         if diagnosticsVisible && !isPreview { systemDiagnostics = systemReader.read() }
         configRefresh?()
+        // Bei jeder Aktualisierung erneuern: Der Bedarf verfällt im Dienst nach 90 Sekunden.
+        if showsSoCPower { demandSoCPower() }
         // Der Energiefluss liest die IORegistry. Sichtbare Ansichten erneuern ihn laufend; im
         // Hintergrund nur, wenn er veraltet ist, weil die Auffälligkeitsprüfung alte Werte verwirft.
         if isForeground || powerFlow?.isFresh() != true { self.powerFlow = reader() }
@@ -135,7 +172,7 @@ final class StatusStore: Sendable {
     }
     
     static var preview: StatusStore {
-        let store = StatusStore(startImmediately: false, reader: { nil })
+        let store = StatusStore(startImmediately: false, reader: { nil }, postSoCDemand: {})
         store.isPreview = true
         let now = Date()
         store.systemDiagnostics = BGSystemSnapshot(sampledAt: now, thermalState: .nominal,

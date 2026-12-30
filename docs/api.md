@@ -21,6 +21,8 @@ Jede Anfrage benötigt den Header `Authorization: Bearer <Token>`. Das Token bes
 
 Der Verlauf verwendet ohne Parameter die letzten 24 Stunden. `hours` muss eine ganze Zahl von 1 bis 168 sein. Messlücken bleiben erhalten; die API erfindet keine Werte für Schlafzeiten oder eine geschlossene App. Eine erfolgreiche Statusabfrage bedeutet nicht automatisch, dass der Dienst erreichbar ist: Prüfe `daemonActive`, bevor du Messwerte als aktuell verwendest.
 
+**SoC-Leistung (`status.socPower`):** Der Dienst misst sie nur, solange sie gebraucht wird: bei sichtbarem Menü oder sichtbarer Übersicht, als Zusatzwert in der Menüleiste oder nach einer Abfrage von `/status`. Der Dienst veröffentlicht das Feld nur, solange der Wert höchstens 90 Sekunden alt ist; `sampledAt` nennt den Messzeitpunkt. Die erste API-Anfrage nach einer Pause enthält deshalb keinen SoC-Wert. Sie stößt die Messung an; eine Folgeanfrage einige Sekunden später enthält ihn, sofern `powermetrics` einen Wert liefert. Wer nur alle paar Minuten abfragt, fragt dafür zweimal nacheinander ab.
+
 ### Diagnose (`GET /api/v1/diagnostics`, ab 0.4.0)
 
 Liefert Quellen, Qualität, normierte Einheiten, Zeitstempel, momentane Hinweise und vorhandene Kapazitäts-Tagesaggregate. Ohne sichtbare Diagnoseseite fehlen Systemdaten; die Abfrage startet keine Hintergrundmessung. Keine Query-Parameter oder Schreibaktionen. Berichtsschema und Datenschutzumfang: [Diagnosevertrag](diagnostics-0.4.md#messvertrag-und-rest).

@@ -154,6 +154,7 @@ struct PopoverContentView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear { statusStore.beginForeground() }
         .onDisappear { statusStore.endForeground(); configStore.flushPendingSave() }
+        .reportingWindowVisibility(to: statusStore)
     }
 
     @ViewBuilder

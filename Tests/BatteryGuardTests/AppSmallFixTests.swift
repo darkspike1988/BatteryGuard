@@ -79,6 +79,82 @@ struct AppSmallFixTests {
         #expect(reads == initial)
     }
 
+    @Test func demandIsPostedOnlyWhenTheValueIsShown() throws {
+        var posts = 0
+        let suite = "SoCDemandTests.\(UUID().uuidString)"
+        let preferences = try #require(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let store = StatusStore(startImmediately: false, reader: { nil }, preferences: preferences,
+                                postSoCDemand: { posts += 1 })
+        store.refreshStatus()
+        #expect(posts == 0)
+
+        // Offenes Menü oder Übersicht mit sichtbarem Fenster.
+        store.beginForeground()
+        store.setWindowVisible(true, for: UUID())
+        #expect(posts == 1) // Sofort, nicht erst mit der nächsten Abfrage.
+        store.refreshStatus()
+        #expect(posts == 2)
+        store.endForeground()
+        store.refreshStatus()
+        #expect(posts == 2)
+
+        // Zusatzwert in der Menüleiste; ohne Symbol ist auch er nicht zu sehen.
+        preferences.set("timeRemaining", forKey: MenuBarExtraItem.appStorageKey)
+        store.refreshStatus()
+        #expect(posts == 2)
+        preferences.set("timeRemaining,socPower", forKey: MenuBarExtraItem.appStorageKey)
+        store.refreshStatus()
+        #expect(posts == 3)
+        preferences.set(false, forKey: "bg.showMenuBarIcon")
+        store.refreshStatus()
+        #expect(posts == 3)
+    }
+
+    @Test func demandNeedsAtLeastOneVisibleWindow() throws {
+        var posts = 0
+        let suite = "SoCDemandTests.\(UUID().uuidString)"
+        let preferences = try #require(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let store = StatusStore(startImmediately: false, reader: { nil }, preferences: preferences,
+                                postSoCDemand: { posts += 1 })
+        /// Meldet die nächste Aktualisierung Bedarf?
+        func refreshPosts() -> Bool {
+            let before = posts
+            store.refreshStatus()
+            return posts > before
+        }
+        let popover = UUID(), dashboard = UUID()
+        store.beginForeground()
+        #expect(!refreshPosts()) // Offen, aber noch nicht zu sehen.
+        store.setWindowVisible(true, for: popover)
+        store.setWindowVisible(true, for: popover) // Eine wiederholte Meldung zählt nicht doppelt.
+        #expect(posts == 1)
+        store.beginForeground()
+        store.setWindowVisible(true, for: dashboard)
+        store.setWindowVisible(false, for: popover)
+        #expect(refreshPosts()) // Die Übersicht ist noch zu sehen.
+        store.setWindowVisible(false, for: dashboard)
+        #expect(!refreshPosts()) // Alles geschlossen, abgelegt oder verdeckt.
+        // Am Abfrageintervall ändert die Sichtbarkeit nichts.
+        #expect(store.pollingInterval == StatusStore.foregroundInterval)
+        store.setWindowVisible(true, for: dashboard)
+        store.endForeground()
+        store.endForeground()
+        #expect(!refreshPosts())
+    }
+
+    @Test func onlyAuthorizedStatusRequestsDemandTheValue() throws {
+        var posts = 0
+        let f = try LocalAPITests().fixture(postSoCDemand: { posts += 1 })
+        defer { f.cleanUp() }
+        _ = f.api.respond(to: f.request("/api/v1/status", overrides: ["authorization": "Bearer wrong"]))
+        _ = f.api.respond(to: f.request("/api/v1/config"))
+        #expect(posts == 0)
+        #expect(f.api.respond(to: f.request("/api/v1/status")).status == 200)
+        #expect(posts == 1)
+    }
+
     @Test func missingExternalPowerIsNotifiedOnlyAfterTwoSamples() {
         var policy = AnomalyNotificationPolicy()
         let start = Date(timeIntervalSince1970: 1_800_000_000)

@@ -1,7 +1,8 @@
 import SwiftUI
 import AppKit
 
-/// Netzteil-Angaben und Prozesse mit hoher Energiewirkung, nur bei sichtbarer Diagnoseseite.
+/// Netzteil-Angaben und Prozesse mit hoher Energiewirkung, nur bei sichtbarer Diagnoseseite
+/// in einem tatsächlich sichtbaren Fenster.
 /// Einziger Eingriff: eine App auf ausdrücklichen Wunsch normal beenden.
 struct PowerDetailsView: View {
     @State private var adapter: BGAdapterInfo?
@@ -11,6 +12,7 @@ struct PowerDetailsView: View {
     @AppStorage("energyImpactThreshold") private var threshold = 5.0
     @AppStorage("energyIncludeBackground") private var includeBackground = false
     @State private var quitCandidate: BGEnergyConsumer?
+    @State private var windowVisible = false
 
     var body: some View {
         BGPanel {
@@ -78,7 +80,9 @@ struct PowerDetailsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
-        .task { await refreshLoop() }
+        .background(WindowVisibilityReader { windowVisible = $0 })
+        // Ein Wechsel der Sichtbarkeit bricht die Schleife ab oder startet sie neu.
+        .task(id: windowVisible) { if windowVisible { await refreshLoop() } }
     }
 
     private var visibleConsumers: [BGEnergyConsumer] {

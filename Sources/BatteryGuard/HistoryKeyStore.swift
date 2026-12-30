@@ -19,6 +19,15 @@ enum HistoryKeyStore {
         return try? BGHistoryCipher(keyData: data)
     }
 
+    /// Schreibschlüssel für den Verlauf: nil (Klartext) nur bei ausgeschalteter Verschlüsselung.
+    /// Ist sie an und kein Schlüssel zu bekommen, wirft die Funktion, damit nie Klartext entsteht.
+    static func writeCipher(enabled: Bool = isEnabled,
+                            key: () -> BGHistoryCipher? = { cipherCreatingKey() }) throws -> BGHistoryCipher? {
+        guard enabled else { return nil }
+        guard let cipher = key() else { throw CocoaError(.fileWriteNoPermission) }
+        return cipher
+    }
+
     /// Schlüssel anlegen, falls keiner existiert.
     static func cipherCreatingKey() -> BGHistoryCipher? {
         if let existing = cipher() { return existing }

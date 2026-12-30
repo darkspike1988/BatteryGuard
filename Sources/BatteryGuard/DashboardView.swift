@@ -59,6 +59,7 @@ struct DashboardView: View {
         .frame(minWidth: 780, minHeight: 600)
         .onAppear { statusStore.beginForeground() }
         .onDisappear { statusStore.endForeground(); configStore.flushPendingSave() }
+        .reportingWindowVisibility(to: statusStore)
     }
 }
 
