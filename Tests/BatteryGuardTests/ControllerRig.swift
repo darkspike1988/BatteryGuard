@@ -45,6 +45,14 @@ final class ControllerRig {
     final class Limit: @unchecked Sendable {
         var current = 100
         var steps = [80, 85, 90, 95, 100]
+        /// Jeder Schreibversuch, auch ein abgelehnter.
+        var writes: [Int] = []
+        var accepts = true
+        func set(_ value: Int) -> Bool {
+            writes.append(value)
+            if accepts { current = value }
+            return accepts
+        }
     }
 
     let hardware: FakeChargeHardware
@@ -67,8 +75,8 @@ final class ControllerRig {
         let systemLimit = SystemChargeLimitController(driver: .init(
             availableLimits: { limit.steps },
             currentLimit: { limit.current },
-            setLimit: { limit.current = $0; return true },
-            setLimitDirect: { limit.current = $0; return true }),
+            setLimit: { limit.set($0) },
+            setLimitDirect: { limit.set($0) }),
             ownershipPath: directory.appendingPathComponent("original.json").path)
         self.limit = limit
         self.hardware = hardware

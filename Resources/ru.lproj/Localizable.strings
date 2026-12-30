@@ -919,6 +919,7 @@
 "Kalibrierung im macOS-Limit-Modus nicht verfügbar" = "Калибровка недоступна в режиме лимита macOS";
 "Sonderaktion im macOS-Limit-Modus nicht verfügbar" = "Специальное действие недоступно в режиме лимита macOS";
 "macOS-Limit konnte nicht gesetzt werden – macOS behält das bisherige Limit" = "Не удалось задать лимит macOS — macOS сохраняет прежний лимит";
+"Eigenes macOS-Ladelimit konnte nicht wiederhergestellt werden – bitte unter Systemeinstellungen → Batterie prüfen" = "Не удалось восстановить ваш лимит зарядки macOS — проверьте Системные настройки → Аккумулятор";
 "macOS-Limit: B-Guard setzt Apples natives Ladelimit auf die nächste angebotene Stufe (80–100 %). Für Macs ohne SMC-Ladesperre; das Limit gilt auch im Schlaf." = "Лимит macOS: B-Guard устанавливает встроенный лимит зарядки Apple на ближайшую доступную ступень (80–100 %). Для Mac без блокировки зарядки SMC; лимит действует и во сне.";
 "macOS-Limit · natives Ladelimit setzen" = "Лимит macOS · задать встроенный лимит";
 "Dieser Mac hat keine separate SMC-Ladesperre. „macOS-Limit“ hält dein Profil auch bei externem Monitor und geschlossenem Deckel ein, allerdings nur in den Stufen 80–100 %." = "У этого Mac нет отдельной блокировки зарядки SMC. «Лимит macOS» соблюдает профиль и при внешнем мониторе или закрытой крышке, но только ступенями 80–100 %.";

@@ -46,7 +46,8 @@ struct SystemChargeLimitTests {
     @Test func disabledPausedAndFullChargeRelease() {
         var config = systemConfig()
         config.enabled = false
-        #expect(evaluate(config).systemChargeLimit == 100)
+        let disabled = evaluate(config)
+        #expect(disabled.systemChargeLimit == nil && disabled.releasesSystemLimit)
         config = systemConfig()
         config.pauseUntil = now.addingTimeInterval(600)
         #expect(evaluate(config).systemChargeLimit == 100)
@@ -112,6 +113,114 @@ struct SystemChargeLimitTests {
         #expect(recorder.writes == [90])
         recorder.accept = false
         #expect(!controller.apply(100, dryRun: false, logger: nil))
+    }
+
+    @Test func disabledProtectionReturnsTheUsersOwnLimit() {
+        let rig = ControllerRig(chargeControl: false)
+        rig.limit.current = 85
+        var config = systemConfig()
+        rig.step(config, ControllerRig.battery(70))
+        #expect(rig.limit.current == 80)
+        config.enabled = false
+        rig.step(config, ControllerRig.battery(70))
+        #expect(rig.limit.current == 85)
+        #expect(rig.limit.writes == [80, 85])
+    }
+
+    @Test func protectionNeverEnabledLeavesTheLimitAlone() {
+        let rig = ControllerRig(chargeControl: false)
+        rig.limit.current = 85
+        var config = systemConfig()
+        config.enabled = false
+        rig.step(config, ControllerRig.battery(70))
+        #expect(rig.limit.current == 85 && rig.limit.writes.isEmpty)
+    }
+
+    @Test func disabledProtectionWritesNoLimitBeforeSleep() {
+        let rig = ControllerRig(chargeControl: false)
+        rig.limit.current = 85
+        var config = systemConfig()
+        config.enabled = false
+        config.stopChargingWhenSleeping = true
+        rig.sleep(config, ControllerRig.battery(70))
+        #expect(rig.limit.current == 85 && rig.limit.writes.isEmpty)
+    }
+
+    @Test func disabledProtectionReleasesDespiteASpecialPlanOrMissingSteps() {
+        var config = systemConfig()
+        config.enabled = false
+        config.specialChargePlan = BGSpecialChargePlan(kind: .topUp, targetPercent: 100,
+            createdAt: now, expiresAt: now.addingTimeInterval(3600))
+        for available in [limits, []] {
+            let decision = evaluate(config, available: available)
+            #expect(decision.state == .disabled && decision.systemChargeLimit == nil && decision.releasesSystemLimit)
+            #expect(decision.completedSpecialRequestID == config.specialChargePlan?.requestID)
+        }
+        // Angefordertes Vollladen setzt weiterhin die höchste Stufe.
+        config.specialChargePlan = nil
+        config.chargeToFullOnce = true
+        let full = evaluate(config)
+        #expect(full.systemChargeLimit == 100 && !full.releasesSystemLimit)
+    }
+
+    @Test func releaseStaysMarkedWhenTheSwitchesFail() {
+        let rig = ControllerRig(chargeControl: false)
+        var config = systemConfig()
+        config.enabled = false
+        rig.hardware.writesSucceed = false
+        let decision = rig.step(config, ControllerRig.battery(70))
+        #expect(decision.state == .unsupported && decision.releasesSystemLimit)
+    }
+
+    @Test func failedRestoreIsShownAndRetried() {
+        let failure = "Eigenes macOS-Ladelimit konnte nicht wiederhergestellt werden"
+        let rig = ControllerRig(chargeControl: false)
+        rig.limit.current = 85
+        var config = systemConfig()
+        rig.step(config, ControllerRig.battery(70))
+        config.enabled = false
+        rig.limit.accepts = false
+        #expect(rig.step(config, ControllerRig.battery(70)).message?.contains(failure) == true)
+        #expect(rig.limit.current == 80)
+        rig.limit.accepts = true
+        #expect(rig.step(config, ControllerRig.battery(70)).message == "Batterieschutz deaktiviert")
+        #expect(rig.limit.current == 85)
+        // Dasselbe beim Verlassen des Modus.
+        config.enabled = true
+        rig.step(config, ControllerRig.battery(70))
+        config.mode = .native
+        rig.limit.accepts = false
+        #expect(rig.step(config, ControllerRig.battery(70)).message?.contains(failure) == true)
+    }
+
+    @Test func noLimitIsSetWhenTheOriginalCannotBeRecorded() {
+        final class Recorder: @unchecked Sendable { var writes: [Int] = [] }
+        let recorder = Recorder()
+        let path = FileManager.default.temporaryDirectory
+            .appendingPathComponent("bg-limit-\(UUID().uuidString)/original.json").path
+        let controller = SystemChargeLimitController(driver: .init(
+            availableLimits: { [80, 85, 90, 95, 100] }, currentLimit: { 85 },
+            setLimit: { recorder.writes.append($0); return true },
+            setLimitDirect: { recorder.writes.append($0); return true }), ownershipPath: path)
+        #expect(!controller.apply(80, dryRun: false, logger: nil))
+        #expect(!controller.apply(60, allowDirect: true, dryRun: false, logger: nil))
+        #expect(recorder.writes.isEmpty)
+    }
+
+    /// Ohne gesetztes Limit meldet macOS keinen Wert; das entspricht 100 %.
+    @Test func unreadableCurrentLimitIsRecordedAsHundred() {
+        final class Fake: @unchecked Sendable { var current: Int?; var writes: [Int] = [] }
+        let fake = Fake()
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("bg-limit-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let controller = SystemChargeLimitController(driver: .init(
+            availableLimits: { [80, 85, 90, 95, 100] }, currentLimit: { fake.current },
+            setLimit: { fake.writes.append($0); fake.current = $0 == 100 ? nil : $0; return true }), ownershipPath: path)
+        #expect(controller.apply(80, dryRun: false, logger: nil))
+        #expect(FileManager.default.contents(atPath: path) == Data("100".utf8))
+        #expect(controller.restoreOriginal(dryRun: false, logger: nil))
+        #expect(fake.writes == [80, 100])
+        #expect(!FileManager.default.fileExists(atPath: path))
     }
 
     @Test func unknownModeFromNewerAppIsReadAsObservingAndPathIsReported() throws {

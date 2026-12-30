@@ -172,7 +172,8 @@ final class DaemonRunner: @unchecked Sendable {
 
         if !dryRun {
             wakeUntilLimit.reconcile(config: config, battery: battery, now: now,
-                controlSupported: (controller.smc.hasChargeControl || decision.systemChargeLimit != nil) && decision.state != .unsupported)
+                controlSupported: (controller.smc.hasChargeControl || decision.systemChargeLimit != nil
+                    || decision.releasesSystemLimit) && decision.state != .unsupported)
         }
         dischargeSleep.reconcile(config: config, state: decision.state, now: now, dryRun: dryRun)
         if !isOnce {
@@ -203,7 +204,9 @@ final class DaemonRunner: @unchecked Sendable {
         status.measurements = battery.measurements
         status.nativeChargeLimit = controller.smc.readNativeChargeLimit()
         status.effectiveLowerLimit = effective.lowerLimit
-        status.effectiveUpperLimit = decision.effectiveTargetPercent ?? decision.systemChargeLimit ?? (effective.chargeToFullOnce ? 100 : effective.upperLimit)
+        // Ist das Limit freigegeben, gilt das eigene macOS-Limit des Nutzers, nicht das Profil.
+        status.effectiveUpperLimit = decision.releasesSystemLimit ? controller.systemLimit.currentLimit() ?? 100
+            : decision.effectiveTargetPercent ?? decision.systemChargeLimit ?? (effective.chargeToFullOnce ? 100 : effective.upperLimit)
         status.externalDisplayConnected = desktop.externalDisplayConnected
         status.lidClosed = desktop.lidClosed
         status.adapterDisconnectAllowed = desktop.allowsAdapterDisconnect
