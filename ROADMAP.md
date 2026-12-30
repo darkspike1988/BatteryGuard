@@ -1,6 +1,6 @@
 # B-Guard Roadmap
 
-Stand: 23. Oktober 2026 · Veröffentlicht: App und Dienst 0.5.0 · Arbeitsstand 0.6.0 · Roadmap bis 1.0 ergänzt
+Stand: 30. Dezember 2026 · Veröffentlicht: App und Dienst 0.9.1 · Roadmap bis 1.0 ergänzt
 
 Diese Roadmap führt die bisherige Umsetzungshistorie fort. Die zwei früher dokumentierten Fehler bei konkurrierenden Änderungen sind seit 0.3.2 korrigiert; der weitere Funktionsausbau bleibt geplant.
 

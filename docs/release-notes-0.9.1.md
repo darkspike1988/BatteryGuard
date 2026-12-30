@@ -1,4 +1,6 @@
-# B-Guard 0.9.1 (Arbeitsstand, unveröffentlicht)
+# B-Guard 0.9.1
+
+Veröffentlicht am 30. Dezember 2026. Enthält auch 0.6.0 bis 0.9.0, die nicht einzeln erschienen sind.
 
 0.9.1 führt zuverlässig in den Normalbetrieb zurück, behebt Fehler bei Schlaf und Temperatur, verbraucht weniger und macht das Aktualisieren sicherer. App und Hintergrunddienst haben Version 0.9.1.
 

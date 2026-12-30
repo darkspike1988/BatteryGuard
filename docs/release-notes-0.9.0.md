@@ -1,4 +1,4 @@
-# B-Guard 0.9.0 (Arbeitsstand, unveröffentlicht)
+# B-Guard 0.9.0 (nicht einzeln veröffentlicht, in 0.9.1 enthalten)
 
 0.9.0 ergänzt Auswertung, Geräteakkus, IT-Verwaltung und Datenschutz. App und Hintergrunddienst haben Version 0.9.0.
 

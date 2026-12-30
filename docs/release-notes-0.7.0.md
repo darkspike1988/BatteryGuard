@@ -1,4 +1,4 @@
-# B-Guard 0.7.0 (Arbeitsstand, unveröffentlicht)
+# B-Guard 0.7.0 (nicht einzeln veröffentlicht, in 0.9.1 enthalten)
 
 0.7.0 erweitert die Ladesteuerung auf Macs ohne SMC-Ladesperre (macOS 27). Grundlage ist die Messung aus 0.6.1: Auf Firmware 20457 hält `CHIE = 08` das Laden an, während das Netzteil den Mac weiter versorgt. App und Hintergrunddienst haben Version 0.7.0. Alle neuen Hardwarewege sind opt-in oder experimentell gekennzeichnet; ihre physische Abnahme steht aus.
 
