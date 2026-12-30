@@ -12,6 +12,8 @@ private final class FakeSMC {
     /// Abfragen dieser Schlüssel scheitern: mit `failureCode` als SMC-Ergebnis, sonst als IOKit-Fehler.
     var failing: Set<String> = []
     var failureCode: UInt8?
+    /// Schlüssel, deren Zugriffe die Firmware auch root verweigert (IOKit, nicht SMC-Ergebnis).
+    var notPrivileged: Set<String> = []
     var calls = 0
     var writes = 0
 
@@ -22,6 +24,7 @@ private final class FakeSMC {
             self.calls += 1
             let name = String(decoding: [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: input.key >> $0) },
                               as: UTF8.self)
+            if self.notPrivileged.contains(name) { return SMCClient.notPrivileged }
             if self.failing.contains(name) {
                 guard let code = self.failureCode else { return KERN_FAILURE }
                 output.result = code
@@ -379,6 +382,31 @@ struct NormalOperationTests {
         _ = smc.chargeCapability()
         #expect(smc.switchesKnown)
         #expect(fake.calls == calls)
+    }
+
+    /// Schlüsselbild der Zielhardware: Ladesperre und CH0I fehlen, CH0J verweigert die Firmware.
+    @Test func aBlockedKeyQueryIsADefiniteAnswerAndNormalOperationGetsConfirmed() {
+        let fake = FakeSMC(["CHIE": [0], "ACLC": [0]])
+        fake.notPrivileged = ["CH0J"]
+        let smc = SMCClient(transport: fake.transport)
+        #expect(smc.switchesKnown)
+        #expect(smc.hasDischargeControl && !smc.hasChargeControl)
+        #expect(!smc.keyExists("CH0J"))
+        #expect(smc.chargeCapability().keys["CH0J"] == .blocked)
+        // Der gespeicherte Fähigkeitsstand bleibt, sonst käme eine falsche Änderungsmeldung.
+        #expect(smc.detectSupportedKeys() == ["CHIE"])
+        let calls = fake.calls
+        #expect(smc.switchesKnown && !smc.keyExists("CH0J"))
+        #expect(fake.calls == calls)
+
+        let controller = BatteryController(smc: smc,
+            systemLimit: SystemChargeLimitController(
+                driver: .init(availableLimits: { nil }, currentLimit: { nil }, setLimit: { _ in false }),
+                ownershipPath: "/nonexistent/system-limit-original.json"))
+        var off = BGConfig(); off.enabled = false
+        let decision = controller.step(config: off, battery: ControllerRig.battery(50), dryRun: false,
+            desktop: .init(externalDisplayConnected: false, lidClosed: false, allowsAdapterDisconnect: true))
+        #expect(released(decision))
     }
 
     /// Der Schreibtest läuft je Schlüssel nur einmal, auch wenn eine andere Abfrage dauerhaft scheitert.

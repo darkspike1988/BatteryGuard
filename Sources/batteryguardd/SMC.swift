@@ -100,8 +100,11 @@ public final class SMCClient: @unchecked Sendable {
     private var connection: io_connect_t = 0
     private let lock = NSRecursiveLock()
     /// Die Schlüsselmenge ändert sich zur Laufzeit nicht. Nur eindeutige Antworten des SMC
-    /// (vorhanden oder „nicht gefunden“) werden zwischengespeichert, nie gescheiterte Abfragen.
+    /// (vorhanden, „nicht gefunden“ oder von der Firmware gesperrt) werden zwischengespeichert,
+    /// nie gescheiterte Abfragen.
     private var keyExistence: [String: Bool] = [:]
+    /// Schlüssel, deren Abfrage die Firmware auch root verweigert; sie gelten als nicht vorhanden.
+    private var blockedKeys: Set<String> = []
     /// Testergebnisse der eindeutig beantworteten Schlüssel.
     private var probeCache: [String: BGSMCKeyState] = [:]
     /// kSMCKeyNotFound. Andere Ergebnisse ungleich 0, etwa eine Kollision auf dem Bus, sagen nichts über den Schlüssel.
@@ -144,6 +147,7 @@ public final class SMCClient: @unchecked Sendable {
             connection = 0
         }
         keyExistence.removeAll()
+        blockedKeys.removeAll()
         probeCache.removeAll()
     }
 
@@ -162,8 +166,13 @@ public final class SMCClient: @unchecked Sendable {
         input.key = fourCharCode(key)
         input.data8 = cmdReadKeyInfo
         var output = SMCKeyData()
-        guard call(input, &output) == KERN_SUCCESS,
-              output.result == 0 || output.result == Self.keyNotFound else { return nil }
+        let kr = call(input, &output)
+        if kr == Self.notPrivileged {
+            blockedKeys.insert(key)
+            keyExistence[key] = false
+            return false
+        }
+        guard kr == KERN_SUCCESS, output.result == 0 || output.result == Self.keyNotFound else { return nil }
         let exists = output.result == 0
         keyExistence[key] = exists
         return exists
@@ -344,7 +353,7 @@ public final class SMCClient: @unchecked Sendable {
     }
 
     private func probe(_ key: String) -> BGSMCKeyState {
-        guard keyExists(key) else { return .absent }
+        guard keyExists(key) else { return blockedKeys.contains(key) ? .blocked : .absent }
         guard let value = readKey(key) else { return .unknown }
         if value.size == 0 { return .placeholder }
         guard allowsWriteProbe,
