@@ -27,8 +27,16 @@ echo "batteryguardd $*" >> "$CALL_LOG"
 for option in $FAIL; do
     if [ "$1" = "$option" ]; then echo "Fehlerdetail zu $1" >&2; exit 1; fi
 done
+# Wie das echte Binary: Eine gelungene Wiederherstellung löscht ihre Merkdatei.
+if [ -z "$KEEP_STATE" ]; then
+    case "$1" in
+        --restore) rm -f "$STATE_DIR/powermode-before.json" "$STATE_DIR/sleep-disabled.marker" ;;
+        --restore-system-limit) rm -f "$STATE_DIR/system-limit-original.json" ;;
+    esac
+fi
 exit 0
 """
+STATE_FILES = ("system-limit-original.json", "powermode-before.json", "sleep-disabled.marker")
 
 
 def write_executable(path, body):
@@ -67,7 +75,8 @@ class UninstallDaemonTests(unittest.TestCase):
             "PLIST_PATH": self.plist, "LOG_PATH": self.log,
         }), encoding="utf-8")
         self.env = dict(os.environ, PATH=f"{fakes}{os.pathsep}{os.environ['PATH']}",
-                        CALL_LOG=str(self.calls_path), STUCK="", FAIL="", PMSET_FAILS="")
+                        CALL_LOG=str(self.calls_path), STATE_DIR=str(self.target_dir),
+                        STUCK="", FAIL="", PMSET_FAILS="", KEEP_STATE="")
 
     def redirected_script(self, paths):
         # Nur die Kopie wird umgebogen; das Skript selbst kennt keine Testschalter.
@@ -93,6 +102,12 @@ class UninstallDaemonTests(unittest.TestCase):
 
     def calls(self):
         return self.calls_path.read_text(encoding="utf-8").splitlines() if self.calls_path.exists() else []
+
+    def pending_state(self):
+        files = [self.target_dir / name for name in STATE_FILES]
+        for file in files:
+            file.write_text("80", encoding="utf-8")
+        return files
 
     def test_stops_daemon_before_restoring(self):
         result = self.uninstall()
@@ -177,6 +192,67 @@ class UninstallDaemonTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.binary.exists())
         self.assertTrue(self.config.exists())
+
+    def test_missing_binary_with_pending_state_fails_and_keeps_state(self):
+        # Etwa nach --force oder wenn der Dienst aus dem App-Bundle lief.
+        self.binary.unlink()
+        for name in STATE_FILES:
+            with self.subTest(name=name):
+                self.target_dir.mkdir(exist_ok=True)
+                self.config.write_text("{}", encoding="utf-8")
+                state = self.target_dir / name
+                state.write_text("80", encoding="utf-8")
+                result = self.uninstall("--purge")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertTrue(state.exists())
+                self.assertTrue(self.config.exists())
+                self.assertIn(name, result.stderr)
+                self.assertIn("neu installieren", result.stderr)
+                self.assertIn("pmset -g", result.stderr)
+                self.assertNotIn(f"{self.binary} und", result.stderr)
+                state.unlink()
+
+    def test_missing_binary_without_state_succeeds(self):
+        self.binary.unlink()
+        result = self.uninstall("--purge")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.plist.exists())
+        self.assertFalse(self.target_dir.exists())
+
+    def test_leftover_state_after_successful_calls_fails(self):
+        # Zum Beispiel eine unlesbare Datei: Der Dienst meldet dann „nichts offen“.
+        states = self.pending_state()
+        result = self.uninstall("--purge", KEEP_STATE="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(self.binary.exists())
+        for state in states:
+            self.assertTrue(state.exists(), state)
+            self.assertIn(state.name, result.stderr)
+
+    def test_second_run_succeeds_once_restore_works(self):
+        self.pending_state()
+        first = self.uninstall("--purge", FAIL="--restore")
+        self.assertNotEqual(first.returncode, 0)
+        second = self.uninstall("--purge")
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertFalse(self.binary.exists())
+        self.assertFalse(self.target_dir.exists())
+
+    def test_purge_after_forced_uninstall_does_not_silently_succeed(self):
+        state = self.target_dir / "powermode-before.json"
+        state.write_text("{}", encoding="utf-8")
+        self.assertEqual(self.uninstall("--force", FAIL="--restore").returncode, 0)
+        self.assertFalse(self.binary.exists())
+
+        result = self.uninstall("--purge")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(state.exists())
+
+        forced = self.uninstall("--purge", "--force")
+        self.assertEqual(forced.returncode, 0, forced.stderr)
+        self.assertFalse(self.target_dir.exists())
+        self.assertIn("pmset -g", forced.stderr)
+        self.assertNotIn("erfolgreich", forced.stdout)
 
 
 if __name__ == "__main__":

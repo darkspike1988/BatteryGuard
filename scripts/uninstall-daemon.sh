@@ -80,6 +80,18 @@ else
     echo "--> Hinweis: $TARGET_BINARY existiert nicht oder ist nicht ausführbar. Überspringe --restore."
 fi
 
+# Eine noch vorhandene Merkdatei heißt: Diese Änderung ist nicht zurückgenommen, auch wenn kein
+# Aufruf gescheitert ist (Binary fehlt, Datei unlesbar). --purge löschte sonst die alten Werte.
+check_open() {
+    if [[ -e "$TARGET_DIR/$1" ]]; then
+        echo "Fehler: Noch nicht zurückgesetzt: $2 (Merkdatei $TARGET_DIR/$1)." >&2
+        RESTORED=false
+    fi
+}
+check_open system-limit-original.json "macOS-Ladelimit"
+check_open powermode-before.json "Energiemodus"
+check_open sleep-disabled.marker "Schlafsperre, von Hand: sudo pmset -a disablesleep 0"
+
 # Von B-Guard geänderten Low Power Mode für Akkubetrieb auf den vorherigen Wert zurücksetzen.
 LPM_STATE="$TARGET_DIR/lowpowermode-before.txt"
 if [[ -f "$LPM_STATE" && ! -L "$LPM_STATE" ]]; then
@@ -108,8 +120,14 @@ if [[ "$RESTORED" != true && "$FORCE" != true ]]; then
     RETRY="sudo bash \"$0\""
     if [[ "$PURGE" = true ]]; then RETRY="$RETRY --purge"; fi
     echo "Fehler: Der Normalbetrieb ist nicht vollständig wiederhergestellt." >&2
-    echo "$TARGET_BINARY und '$TARGET_DIR' bleiben erhalten." >&2
-    echo "Bitte die Deinstallation erneut ausführen, z. B. im Terminal: $RETRY" >&2
+    if [[ -x "$TARGET_BINARY" ]]; then
+        echo "$TARGET_BINARY und '$TARGET_DIR' bleiben erhalten." >&2
+        echo "Bitte die Deinstallation erneut ausführen, z. B. im Terminal: $RETRY" >&2
+    else
+        echo "'$TARGET_DIR' bleibt erhalten. Das Daemon-Binary $TARGET_BINARY fehlt oder ist nicht ausführbar." >&2
+        echo "Bitte den Dienst neu installieren und die Deinstallation wiederholen ($RETRY)" >&2
+        echo "oder von Hand prüfen: Systemeinstellungen → Batterie (Ladelimit, Energiemodus) und 'pmset -g'." >&2
+    fi
     echo "Schlägt das dauerhaft fehl, lässt sich trotzdem deinstallieren mit: $RETRY --force" >&2
     exit 1
 fi
