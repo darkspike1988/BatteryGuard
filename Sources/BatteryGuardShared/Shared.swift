@@ -13,6 +13,8 @@ public enum BGPaths {
     public static let daemonBinary = "/usr/local/libexec/batteryguardd"
     /// Darwin-Benachrichtigung (notify(3)), die der Dienst nach jeder neuen status.json sendet.
     public static let statusNotification = "com.batteryguard.status-changed"
+    /// Darwin-Benachrichtigung der App: Die SoC-Leistung wird gerade angezeigt, der Dienst soll messen.
+    public static let socDemandNotification = "com.batteryguard.soc.demand"
 }
 
 /// Eine Versionsquelle für App, Dienst und Bundle (build-app.sh liest sie aus dieser Datei).

@@ -22,17 +22,18 @@ struct LocalAPITests {
             return LocalHTTPRequest(method: method, target: path, headers: headers, body: Data((json ?? "").utf8))
         }
     }
-    func fixture(port: UInt16? = nil) throws -> Fixture {
+    func fixture(port: UInt16? = nil, postSoCDemand: @escaping @MainActor () -> Void = {}) throws -> Fixture {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                attributes: [.posixPermissions: 0o700])
         let configURL = directory.appendingPathComponent("config.json")
         try BGJSON.encoder().encode(BGConfig()).write(to: configURL)
         let config = ConfigStore(configURL: configURL)
-        let status = StatusStore(startImmediately: false, reader: { nil })
+        let preferences = UserDefaults(suiteName: "LocalAPITests.\(UUID().uuidString)")!
+        let status = StatusStore(startImmediately: false, reader: { nil }, preferences: preferences,
+                                 postSoCDemand: postSoCDemand)
         var current = BGStatus(); current.daemonVersion = AppVersion.requiredDaemon; current.updatedAt = Date()
         status.status = current; status.isDaemonActive = true
-        let preferences = UserDefaults(suiteName: "LocalAPITests.\(UUID().uuidString)")!
         let credentials = APITokenStore(url: directory.appendingPathComponent("api-token"))
         let token = try credentials.loadOrCreate()
         let api = LocalAPIStore(config: config, status: status, history: HistoryStore(preview: true),

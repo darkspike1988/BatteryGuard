@@ -28,20 +28,100 @@ struct SoCPowerMonitorTests {
         #expect(BGSoCPower(sampledAt: now, cpuWatts: .nan, gpuWatts: 2000, aneWatts: nil).socWatts == nil)
     }
 
+    // Die Messung läuft im Hintergrund; der Zähler braucht deshalb eine Sperre (Thread Sanitizer).
+    final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = 0
+        var calls: Int { lock.withLock { value } }
+        func increment() { lock.withLock { value += 1 } }
+    }
+
+    private func countingMonitor(_ counter: Counter, succeeds: Bool = true) -> SoCPowerMonitor {
+        let data = succeeds ? plist(["cpu_power": 1000.0]) : Data("garbage".utf8)
+        return SoCPowerMonitor(measure: {
+            counter.increment()
+            return data
+        })
+    }
+
+    /// Wartet, bis die Bedingung gilt, höchstens eine halbe Sekunde.
+    private func wait(until done: () -> Bool) async throws {
+        for _ in 0..<50 where !done() { try await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    @Test func noMeasurementWithoutDemand() async throws {
+        let counter = Counter()
+        let monitor = countingMonitor(counter)
+        #expect(!monitor.refreshIfDue(now: now))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(counter.calls == 0)
+    }
+
+    @Test func measuresWhileDemandIsRecent() async throws {
+        let counter = Counter()
+        let monitor = countingMonitor(counter)
+        monitor.noteDemand(now: now)
+        #expect(monitor.refreshIfDue(now: now.addingTimeInterval(SoCPowerMonitor.demandWindow)))
+        try await wait { counter.calls == 1 }
+        #expect(counter.calls == 1)
+    }
+
+    @Test func stopsMeasuringWhenDemandExpires() async throws {
+        let counter = Counter()
+        let monitor = countingMonitor(counter)
+        monitor.noteDemand(now: now)
+        monitor.refreshIfDue(now: now)
+        try await wait { monitor.latest != nil }
+        #expect(!monitor.refreshIfDue(now: now.addingTimeInterval(91)))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(counter.calls == 1)
+    }
+
+    @Test func onlyTheFirstValueAfterAPauseIsReported() async throws {
+        let counter = Counter(), reported = Counter()
+        let monitor = countingMonitor(counter)
+        let start = Date()
+        monitor.noteDemand(now: start)
+        monitor.refreshIfDue(now: start, onFreshValue: { reported.increment() })
+        try await wait { reported.calls == 1 }
+        #expect(reported.calls == 1)
+        // Der Wert ist noch frisch: Der nächste Regeltakt veröffentlicht den neuen ohnehin.
+        let started = monitor.refreshIfDue(now: start.addingTimeInterval(31), onFreshValue: { reported.increment() })
+        #expect(started)
+        try await wait { counter.calls == 2 }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(reported.calls == 1)
+    }
+
+    @Test func failedMeasurementIsNotReported() async throws {
+        let counter = Counter(), reported = Counter()
+        let monitor = countingMonitor(counter, succeeds: false)
+        monitor.noteDemand(now: now)
+        monitor.refreshIfDue(now: now, onFreshValue: { reported.increment() })
+        try await wait { counter.calls == 1 }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(counter.calls == 1)
+        #expect(reported.calls == 0)
+    }
+
+    @Test func staleValueIsNotPublished() async throws {
+        let monitor = countingMonitor(Counter())
+        monitor.noteDemand()
+        monitor.refreshIfDue()
+        try await wait { monitor.latest != nil }
+        let sampledAt = try #require(monitor.latest?.sampledAt)
+        #expect(monitor.fresh(at: sampledAt.addingTimeInterval(60)) == monitor.latest)
+        #expect(monitor.fresh(at: sampledAt.addingTimeInterval(91)) == nil)
+    }
+
     @Test func refreshIsThrottledAndRunsInBackground() async throws {
-        // Die Messung läuft im Hintergrund; der Zähler braucht deshalb eine Sperre (Thread Sanitizer).
-        final class Counter: @unchecked Sendable {
-            private let lock = NSLock()
-            private var value = 0
-            var calls: Int { lock.withLock { value } }
-            func increment() { lock.withLock { value += 1 } }
-        }
         let counter = Counter()
         let data = plist(["cpu_power": 1000.0])
         let monitor = SoCPowerMonitor(measure: {
             counter.increment()
             return data
         })
+        monitor.noteDemand(now: now)
         monitor.refreshIfDue(now: now)
         monitor.refreshIfDue(now: now.addingTimeInterval(5))
         for _ in 0..<50 where monitor.latest == nil { try await Task.sleep(for: .milliseconds(10)) }

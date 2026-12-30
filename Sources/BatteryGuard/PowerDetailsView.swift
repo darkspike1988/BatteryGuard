@@ -1,7 +1,8 @@
 import SwiftUI
 import AppKit
 
-/// Netzteil-Angaben und Prozesse mit hoher Energiewirkung, nur bei sichtbarer Diagnoseseite.
+/// Netzteil-Angaben und Prozesse mit hoher Energiewirkung, nur bei sichtbarer Diagnoseseite
+/// in einem tatsächlich sichtbaren Fenster.
 /// Einziger Eingriff: eine App auf ausdrücklichen Wunsch normal beenden.
 struct PowerDetailsView: View {
     @State private var adapter: BGAdapterInfo?
@@ -11,6 +12,7 @@ struct PowerDetailsView: View {
     @AppStorage("energyImpactThreshold") private var threshold = 5.0
     @AppStorage("energyIncludeBackground") private var includeBackground = false
     @State private var quitCandidate: BGEnergyConsumer?
+    @State private var windowVisible = false
 
     var body: some View {
         BGPanel {
@@ -78,7 +80,9 @@ struct PowerDetailsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
-        .task { await refreshLoop() }
+        .background(WindowVisibilityReader(isVisible: $windowVisible))
+        // Ein Wechsel der Sichtbarkeit bricht die Schleife ab oder startet sie neu.
+        .task(id: windowVisible) { if windowVisible { await refreshLoop() } }
     }
 
     private var visibleConsumers: [BGEnergyConsumer] {
@@ -107,6 +111,38 @@ struct PowerDetailsView: View {
             self.consumers = consumers
             sampledAt = Date()
             try? await Task.sleep(for: .seconds(10))
+        }
+    }
+}
+
+/// Meldet, ob das Fenster der Ansicht zu sehen ist: nicht geschlossen, abgelegt oder vollständig verdeckt.
+private struct WindowVisibilityReader: NSViewRepresentable {
+    @Binding var isVisible: Bool
+
+    func makeNSView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.onChange = { isVisible = $0 }
+        return probe
+    }
+
+    func updateNSView(_ probe: Probe, context: Context) {}
+
+    final class Probe: NSView {
+        var onChange: ((Bool) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: nil)
+            if let window {
+                NotificationCenter.default.addObserver(self, selector: #selector(report),
+                    name: NSWindow.didChangeOcclusionStateNotification, object: window)
+            }
+            // Erst nach dem laufenden Aufbau melden: SwiftUI verbietet Zustandsänderungen währenddessen.
+            Task { @MainActor [weak self] in self?.report() }
+        }
+
+        @objc private func report() {
+            onChange?(window?.occlusionState.contains(.visible) == true)
         }
     }
 }

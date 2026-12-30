@@ -79,6 +79,47 @@ struct AppSmallFixTests {
         #expect(reads == initial)
     }
 
+    @Test func demandIsPostedOnlyWhenTheValueIsShown() throws {
+        var posts = 0
+        let suite = "SoCDemandTests.\(UUID().uuidString)"
+        let preferences = try #require(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let store = StatusStore(startImmediately: false, reader: { nil }, preferences: preferences,
+                                postSoCDemand: { posts += 1 })
+        store.refreshStatus()
+        #expect(posts == 0)
+
+        // Offenes Menü oder Übersicht.
+        store.beginForeground()
+        store.refreshStatus()
+        #expect(posts == 1)
+        store.endForeground()
+        store.refreshStatus()
+        #expect(posts == 1)
+
+        // Zusatzwert in der Menüleiste; ohne Symbol ist auch er nicht zu sehen.
+        preferences.set("timeRemaining", forKey: MenuBarExtraItem.appStorageKey)
+        store.refreshStatus()
+        #expect(posts == 1)
+        preferences.set("timeRemaining,socPower", forKey: MenuBarExtraItem.appStorageKey)
+        store.refreshStatus()
+        #expect(posts == 2)
+        preferences.set(false, forKey: "bg.showMenuBarIcon")
+        store.refreshStatus()
+        #expect(posts == 2)
+    }
+
+    @Test func onlyAuthorizedStatusRequestsDemandTheValue() throws {
+        var posts = 0
+        let f = try LocalAPITests().fixture(postSoCDemand: { posts += 1 })
+        defer { f.cleanUp() }
+        _ = f.api.respond(to: f.request("/api/v1/status", overrides: ["authorization": "Bearer wrong"]))
+        _ = f.api.respond(to: f.request("/api/v1/config"))
+        #expect(posts == 0)
+        #expect(f.api.respond(to: f.request("/api/v1/status")).status == 200)
+        #expect(posts == 1)
+    }
+
     @Test func missingExternalPowerIsNotifiedOnlyAfterTwoSamples() {
         var policy = AnomalyNotificationPolicy()
         let start = Date(timeIntervalSince1970: 1_800_000_000)

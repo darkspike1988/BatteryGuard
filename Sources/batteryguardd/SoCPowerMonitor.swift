@@ -2,15 +2,19 @@ import Foundation
 import BatteryGuardShared
 
 /// Misst die SoC-Leistung mit Apples `powermetrics` (benötigt root) im Hintergrund.
+/// Gemessen wird nur, solange jemand den Wert anzeigt.
 /// Der Regeltakt liest nur den letzten Wert und wartet nie auf eine Messung.
 final class SoCPowerMonitor: @unchecked Sendable {
     static let interval: TimeInterval = 30
+    /// So lange nach der letzten Anfrage wird weiter gemessen.
+    static let demandWindow: TimeInterval = 90
 
     private let queue = DispatchQueue(label: "com.batteryguard.socpower", qos: .utility)
     private let lock = NSLock()
     private var latestValue: BGSoCPower?
     private var running = false
     private var lastStart: Date?
+    private var lastDemand: Date?
     private let measure: () -> Data?
 
     init(measure: @escaping () -> Data? = SoCPowerMonitor.runPowermetrics) {
@@ -22,14 +26,29 @@ final class SoCPowerMonitor: @unchecked Sendable {
         return latestValue
     }
 
-    /// Startet höchstens alle 30 Sekunden eine Messung; laufende Messungen werden nicht verdoppelt.
-    func refreshIfDue(now: Date = Date()) {
+    /// Letzter Wert, solange er frisch ist; nach einer Messpause lieber keiner als ein alter.
+    func fresh(at date: Date = Date()) -> BGSoCPower? {
+        latest.flatMap { $0.isFresh(at: date) ? $0 : nil }
+    }
+
+    /// Jemand zeigt die SoC-Leistung gerade an.
+    func noteDemand(now: Date = Date()) {
+        lock.lock(); defer { lock.unlock() }
+        lastDemand = now
+    }
+
+    /// Misst nur bei aktuellem Bedarf und höchstens alle 30 Sekunden; laufende Messungen werden nicht verdoppelt.
+    /// `onFreshValue` folgt nur, wenn es vorher keinen frischen Wert gab und die Messung einen liefert.
+    @discardableResult
+    func refreshIfDue(now: Date = Date(), onFreshValue: (@Sendable () -> Void)? = nil) -> Bool {
         lock.lock()
-        guard !running, lastStart.map({ now.timeIntervalSince($0) >= Self.interval }) ?? true else {
-            lock.unlock(); return
+        guard !running, lastDemand.map({ now.timeIntervalSince($0) <= Self.demandWindow }) == true,
+              lastStart.map({ now.timeIntervalSince($0) >= Self.interval }) ?? true else {
+            lock.unlock(); return false
         }
         running = true
         lastStart = now
+        let hadFreshValue = latestValue?.isFresh(at: now) == true
         lock.unlock()
         queue.async { [self] in
             let value = measure().flatMap { Self.parse($0, sampledAt: Date()) }
@@ -37,7 +56,9 @@ final class SoCPowerMonitor: @unchecked Sendable {
             latestValue = value
             running = false
             lock.unlock()
+            if value != nil && !hadFreshValue { onFreshValue?() }
         }
+        return true
     }
 
     static func runPowermetrics() -> Data? {

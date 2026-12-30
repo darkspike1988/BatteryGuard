@@ -193,6 +193,8 @@ final class LocalAPIStore {
                     daemonVersion: status.status.daemonVersion, battery: status.status,
                     system: status.systemDiagnostics, capacityDays: history.capacityDays, at: now))
             case "/api/v1/status":
+                // Stößt die Messung an; der Wert steht erst in einer folgenden Antwort.
+                status.demandSoCPower()
                 struct Result: Encodable { let daemonActive: Bool; let status: BGStatus }
                 return try json(Result(daemonActive: daemonActive, status: status.status))
             case "/api/v1/profiles":
