@@ -38,11 +38,13 @@ as_needed() {
     if [[ "$NEEDS_SUDO" == true ]]; then sudo "$@"; else "$@"; fi
 }
 
+QUIT_PID=""
 # Fehlt die App, kommt die bisherige zurück. Eine unfertige neue Kopie wird entfernt.
 cleanup() {
     # Ohne Leser der Ausgabe darf keine Meldung die Wiederherstellung abbrechen.
     trap '' HUP INT TERM PIPE
     set +e
+    if [[ -n "$QUIT_PID" ]]; then kill -KILL "$QUIT_PID" 2>/dev/null; fi
     if [[ ! -d "$DEST_APP" && -d "$OLD_APP" ]]; then
         echo "--> Stelle die bisherige App wieder her..." >&2
         as_needed mv "$OLD_APP" "$DEST_APP" || echo "Fehler: Die bisherige App liegt noch unter $OLD_APP." >&2
@@ -74,7 +76,16 @@ if [[ -e "$OLD_APP" ]]; then as_needed rm -rf "$OLD_APP"; fi
 
 # 3. Laufende Instanz beenden falls aktiv
 echo "--> Beende eventuell laufende B-Guard-Instanzen..."
-osascript -e 'tell application id "com.batteryguard.app" to quit' 2>/dev/null || true
+# Die Automations-Abfrage kann niemand beantworten (etwa per SSH): nach 5 s abbrechen, pkill übernimmt.
+osascript -e 'tell application id "com.batteryguard.app" to quit' >/dev/null 2>&1 &
+QUIT_PID=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    kill -0 "$QUIT_PID" 2>/dev/null || break
+    sleep 0.5
+done
+kill -KILL "$QUIT_PID" 2>/dev/null || true
+wait "$QUIT_PID" 2>/dev/null || true
+QUIT_PID=""
 pkill -x "BatteryGuard" 2>/dev/null || true
 sleep 0.5
 

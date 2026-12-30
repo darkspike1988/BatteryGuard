@@ -11,7 +11,10 @@ SCRIPT = Path(__file__).resolve().parents[1] / "install-app.sh"
 # Testordner) und scheitern auf Wunsch.
 FAKES = {
     "codesign": '[ -z "$CODESIGN_FAILS" ]\n',
-    "open": "", "osascript": "", "pkill": "", "sleep": "", "xattr": "", "chown": "", "lsregister": "",
+    "open": "", "pkill": "", "xattr": "", "chown": "", "lsregister": "",
+    # Bei OSASCRIPT_HANGS wartet niemand die Automations-Abfrage ab; dann vergeht auch die Zeit wirklich.
+    "osascript": '[ -z "$OSASCRIPT_HANGS" ] || { echo $$ > "$OSASCRIPT_HANGS"; exec /bin/sleep 30; }\n',
+    "sleep": '[ -z "$OSASCRIPT_HANGS" ] || exec /bin/sleep "$@"\n',
     "PlistBuddy": "echo com.batteryguard.app\n",
     # Ohne Terminal bekommt sudo kein Passwort und scheitert.
     "sudo": '[ -n "$SUDO_WORKS" ] || exit 1\nexec "$@"\n',
@@ -67,7 +70,7 @@ class InstallAppTests(unittest.TestCase):
         self.write_script(self.apps)
         self.env = dict(os.environ, PATH=f"{self.fakes}{os.pathsep}{os.environ['PATH']}",
                         CALL_LOG=str(self.calls_path), CODESIGN_FAILS="", CP_FAILS="", SWAP_FAILS="",
-                        OLD_STAYS="", SUDO_WORKS="", PAUSE="")
+                        OLD_STAYS="", SUDO_WORKS="", PAUSE="", OSASCRIPT_HANGS="")
 
     def write_script(self, writable_check):
         # Nur die Kopie wird umgebogen; das Skript selbst kennt keine Testschalter.
@@ -144,6 +147,18 @@ class InstallAppTests(unittest.TestCase):
         self.assertLess(verified, calls.index("pkill -x BatteryGuard"))
         self.assertLess(calls.index("pkill -x BatteryGuard"), calls.index(f"open {self.app}"))
         self.assertEqual(self.called("sudo"), [])
+
+    def test_hanging_quit_request_is_cut_off_without_leaving_a_process(self):
+        make_app(self.app, "alt")
+        pid_file = self.root / "osascript.pid"
+        started = time.monotonic()
+        result = self.install(OSASCRIPT_HANGS=str(pid_file))
+        self.assertLess(time.monotonic() - started, 20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_only_app("neu")
+        self.assertEqual(self.called("pkill"), ["pkill -x BatteryGuard"])
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(pid_file.read_text()), 0)
 
     def test_first_install(self):
         result = self.install()
