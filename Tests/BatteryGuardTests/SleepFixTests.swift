@@ -124,6 +124,21 @@ struct SleepFixTests {
         #expect(!rig.hardware.chargingEnabled && rig.hardware.adapterConnected)
     }
 
+    @Test(arguments: [(lidClosed: true, percent: 95), (lidClosed: false, percent: 80)])
+    func dischargeStaysLockedWhenTheAdapterIsReconnectedJustBeforeSleep(lidClosed: Bool, percent: Int) {
+        let rig = ControllerRig()
+        var config = BGConfig()
+        config.activeDischargeAboveUpper = true
+        rig.step(config, ControllerRig.battery(95))
+        #expect(!rig.hardware.adapterConnected)
+        // Deckel zu oder Ziel erreicht: Der Takt verbindet wieder, macOS meldet noch „nicht angesteckt“.
+        rig.allowsAdapterDisconnect = !lidClosed
+        rig.step(config, ControllerRig.battery(percent, plugged: false))
+        #expect(rig.hardware.adapterConnected)
+        rig.sleep(config, ControllerRig.battery(percent, plugged: false))
+        #expect(!rig.hardware.chargingEnabled && rig.hardware.adapterConnected)
+    }
+
     @Test func chargingResumesAfterSleepBetweenTheLimits() {
         let rig = ControllerRig()
         rig.step(BGConfig(), ControllerRig.battery(15))
