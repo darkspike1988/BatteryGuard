@@ -3,17 +3,33 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "install-daemon.sh"
 
 # Nachgebildete Befehle: Sie protokollieren ihre Argumente und ändern nichts am System.
-# launchctl merkt sich in $LOADED, welches Binary gerade als Dienst geladen ist.
+# launchctl merkt sich in $LOADED, welches Binary gerade als Dienst geladen ist. Mit SLOW_STOP bleibt
+# ein beendeter Dienst noch so viele print-Aufrufe lang geladen; so lange scheitert bootstrap.
 FAKES = {
     "launchctl": """case "$1" in
-    print) [ -f "$LOADED" ] || exit 113 ;;
-    bootout) rm -f "$LOADED" ;;
+    print)
+        if [ -f "$LOADED.stopping" ]; then
+            left=$(cat "$LOADED.stopping")
+            if [ "$left" -gt 0 ]; then echo $((left - 1)) > "$LOADED.stopping"; exit 0; fi
+            rm -f "$LOADED.stopping"
+        fi
+        [ -f "$LOADED" ] || exit 113 ;;
+    bootout)
+        if [ -f "$LOADED" ] && [ -n "$SLOW_STOP" ]; then echo "$SLOW_STOP" > "$LOADED.stopping"; fi
+        rm -f "$LOADED"
+        if [ -n "$PAUSE" ]; then
+            : > "$PAUSE.reached"
+            tries=0
+            while [ ! -f "$PAUSE.go" ] && [ "$tries" -lt 200 ]; do /bin/sleep 0.05; tries=$((tries + 1)); done
+        fi ;;
     bootstrap)
+        [ ! -f "$LOADED.stopping" ] || exit 37
         if [ "$(cat "$BINARY")" = new-binary ] && [ -n "$NEW_BOOTSTRAP_FAILS" ]; then exit 5; fi
         if [ "$(cat "$BINARY")" = old-binary ] && [ -n "$OLD_BOOTSTRAP_FAILS" ]; then exit 5; fi
         cat "$BINARY" > "$LOADED" ;;
@@ -49,7 +65,7 @@ class InstallDaemonTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        root = Path(temp.name)
+        root = self.root = Path(temp.name)
         fakes = root / "bin"
         fakes.mkdir()
         for name, body in FAKES.items():
@@ -73,7 +89,7 @@ class InstallDaemonTests(unittest.TestCase):
         self.env = dict(os.environ, PATH=f"{fakes}{os.pathsep}{os.environ['PATH']}",
                         CALL_LOG=str(self.calls_path), LOADED=str(self.loaded), BINARY=str(self.binary),
                         CODESIGN_FAILS="", PLUTIL_FAILS="", NEW_BOOTSTRAP_FAILS="", OLD_BOOTSTRAP_FAILS="",
-                        KICKSTART_FAILS="")
+                        KICKSTART_FAILS="", SLOW_STOP="", PAUSE="")
         self.reset()
 
     def redirected_script(self, paths):
@@ -101,7 +117,7 @@ class InstallDaemonTests(unittest.TestCase):
             shutil.rmtree(path, ignore_errors=True)
         for path in (self.binary.parent, self.plist.parent, self.stages):
             path.mkdir(parents=True)
-        for path in (self.loaded, self.calls_path):
+        for path in (self.loaded, self.root / "loaded.stopping", self.calls_path):
             if path.exists():
                 path.unlink()
         if installed:
@@ -113,6 +129,21 @@ class InstallDaemonTests(unittest.TestCase):
     def install(self, **env):
         return subprocess.run(["/bin/bash", str(self.script), str(self.source)], env={**self.env, **env},
                               stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", timeout=60)
+
+    def run_with_closed_output(self, command, **env):
+        # Wer die Ausgabe liest, verschwindet an der Haltestelle: Die nächste Meldung löst SIGPIPE aus.
+        pause = self.root / "pause"
+        process = subprocess.Popen(command, env={**self.env, **env, "PAUSE": str(pause)},
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(process.kill)
+        deadline = time.monotonic() + 30
+        while not pause.with_suffix(".reached").exists():
+            self.assertLess(time.monotonic(), deadline, "Haltestelle nicht erreicht")
+            time.sleep(0.01)
+        process.stdout.close()
+        process.stderr.close()
+        pause.with_suffix(".go").touch()
+        return process.wait(timeout=60)
 
     def calls(self):
         return self.calls_path.read_text(encoding="utf-8").splitlines() if self.calls_path.exists() else []
@@ -184,6 +215,38 @@ class InstallDaemonTests(unittest.TestCase):
         self.assertTrue(self.plist.exists())
         self.assertIn("bleiben für einen erneuten Start erhalten", result.stderr)
         self.assertNotIn("bisherige", result.stderr)
+
+    def test_closed_output_after_bootout_still_restores_the_old_daemon(self):
+        status = self.run_with_closed_output(["/bin/bash", str(self.script), str(self.source)])
+        self.assertNotEqual(status, 0)
+        self.assertEqual(self.read(self.loaded), "old-binary\n")
+        self.assert_old_files()
+
+    def test_waits_for_a_slow_stop_before_replacing_files(self):
+        result = self.install(SLOW_STOP="8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.read(self.loaded), "new-binary\n")
+        calls = self.calls()
+        replaced = next(i for i, call in enumerate(calls) if call.startswith("install "))
+        self.assertEqual(calls[:replaced].count("sleep 1"), 8)
+        self.assert_no_leftovers()
+
+    def test_daemon_that_stops_too_late_is_not_replaced_and_runs_again(self):
+        result = self.install(SLOW_STOP="35")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("läuft nach 30 Sekunden noch", result.stderr)
+        self.assertEqual(self.read(self.loaded), "old-binary\n")
+        self.assert_old_files()
+        # Zurückgelegt wird nur die Sicherung; die neue Binary kam nie an ihren Platz.
+        sources = [call.split()[-2] for call in self.calls() if call.startswith("install ")]
+        self.assertFalse([source for source in sources if source.endswith("/batteryguardd")])
+
+    def test_waits_again_before_restarting_the_old_daemon(self):
+        result = self.install(SLOW_STOP="8", KICKSTART_FAILS="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.read(self.loaded), "old-binary\n")
+        self.assert_old_files()
+        self.assertIn("Der bisherige Dienst läuft wieder.", result.stderr)
 
 
 if __name__ == "__main__":

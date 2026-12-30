@@ -40,6 +40,8 @@ as_needed() {
 
 # Fehlt die App, kommt die bisherige zurück. Eine unfertige neue Kopie wird entfernt.
 cleanup() {
+    # Ohne Leser der Ausgabe darf keine Meldung die Wiederherstellung abbrechen.
+    trap '' HUP INT TERM PIPE
     set +e
     if [[ ! -d "$DEST_APP" && -d "$OLD_APP" ]]; then
         echo "--> Stelle die bisherige App wieder her..." >&2

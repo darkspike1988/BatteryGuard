@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "install-app.sh"
@@ -16,7 +17,17 @@ FAKES = {
     "sudo": '[ -n "$SUDO_WORKS" ] || exit 1\nexec "$@"\n',
     # Bei CP_FAILS bleibt wie nach voller Platte eine halbe Kopie liegen.
     "cp": 'if [ -n "$CP_FAILS" ]; then /bin/mkdir -p "$3/Contents"; exit 1; fi\nexec /bin/cp "$@"\n',
-    "mv": 'case "$1" in *.neu) [ -z "$SWAP_FAILS" ] || exit 1 ;; esac\nexec /bin/mv "$@"\n',
+    # Beim Tausch lässt sich anhalten (PAUSE) und scheitern (SWAP_FAILS).
+    "mv": """case "$1" in *.neu)
+        if [ -n "$PAUSE" ]; then
+            : > "$PAUSE.reached"
+            tries=0
+            while [ ! -f "$PAUSE.go" ] && [ "$tries" -lt 200 ]; do /bin/sleep 0.05; tries=$((tries + 1)); done
+        fi
+        [ -z "$SWAP_FAILS" ] || exit 1 ;;
+esac
+exec /bin/mv "$@"
+""",
     "rm": 'case "$2" in *.alt) if [ -n "$OLD_STAYS" ] && [ -d "$2" ]; then exit 1; fi ;; esac\nexec /bin/rm "$@"\n',
 }
 
@@ -56,7 +67,7 @@ class InstallAppTests(unittest.TestCase):
         self.write_script(self.apps)
         self.env = dict(os.environ, PATH=f"{self.fakes}{os.pathsep}{os.environ['PATH']}",
                         CALL_LOG=str(self.calls_path), CODESIGN_FAILS="", CP_FAILS="", SWAP_FAILS="",
-                        OLD_STAYS="", SUDO_WORKS="")
+                        OLD_STAYS="", SUDO_WORKS="", PAUSE="")
 
     def write_script(self, writable_check):
         # Nur die Kopie wird umgebogen; das Skript selbst kennt keine Testschalter.
@@ -77,6 +88,21 @@ class InstallAppTests(unittest.TestCase):
     def install(self, **env):
         return subprocess.run(["/bin/bash", str(self.script)], env={**self.env, **env}, stdin=subprocess.DEVNULL,
                               capture_output=True, encoding="utf-8", timeout=60)
+
+    def run_with_closed_output(self, command, **env):
+        # Wer die Ausgabe liest, verschwindet an der Haltestelle: Die nächste Meldung löst SIGPIPE aus.
+        pause = self.root / "pause"
+        process = subprocess.Popen(command, env={**self.env, **env, "PAUSE": str(pause)},
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(process.kill)
+        deadline = time.monotonic() + 30
+        while not pause.with_suffix(".reached").exists():
+            self.assertLess(time.monotonic(), deadline, "Haltestelle nicht erreicht")
+            time.sleep(0.01)
+        process.stdout.close()
+        process.stderr.close()
+        pause.with_suffix(".go").touch()
+        return process.wait(timeout=60)
 
     def calls(self):
         return self.calls_path.read_text(encoding="utf-8").splitlines() if self.calls_path.exists() else []
@@ -130,6 +156,11 @@ class InstallAppTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assert_only_app("alt")
         self.assertEqual(self.called("open"), [])
+
+    def test_closed_output_still_puts_the_old_app_back(self):
+        make_app(self.app, "alt")
+        self.assertNotEqual(self.run_with_closed_output(["/bin/bash", str(self.script)], SWAP_FAILS="1"), 0)
+        self.assert_only_app("alt")
 
     def test_stale_new_copy_is_removed_first(self):
         make_app(self.app, "alt")

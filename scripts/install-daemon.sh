@@ -106,6 +106,18 @@ SERVICE_STOPPED=false
 SERVICE_WAS_LOADED=false
 DONE=false
 
+# Nach bootout darf sich der Dienst bis zu 20 Sekunden lang beenden und bleibt so lange geladen.
+wait_until_unloaded() {
+    local waited=0
+    while launchctl print "system/${SERVICE_LABEL}" >/dev/null 2>&1; do
+        if (( waited >= 30 )); then
+            return 1
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+}
+
 # launchd benötigt nach bootout gelegentlich Zeit für die vollständige Freigabe.
 bootstrap_service() {
     local attempt
@@ -128,6 +140,8 @@ put_back() {
 restore_old_daemon() {
     echo "--> Installation abgebrochen. Stelle den bisherigen Stand wieder her..." >&2
     launchctl bootout "system/${SERVICE_LABEL}" 2>/dev/null
+    # Auch nach Ablauf der Wartezeit wird zurückgelegt und der Start versucht.
+    wait_until_unloaded
     local restored=true
     if [[ -f "$OLD_BINARY" ]] && ! put_back "$OLD_BINARY" "$TARGET_STAGE" "$TARGET_BINARY" 0755; then
         restored=false
@@ -150,6 +164,8 @@ restore_old_daemon() {
 # verschwinden immer, und ein Abbruch endet nie mit Erfolg.
 cleanup() {
     local status=$?
+    # Ohne Leser der Ausgabe darf keine Meldung die Wiederherstellung abbrechen.
+    trap '' HUP INT TERM PIPE
     set +e
     if [[ "$DONE" != true ]]; then
         if [[ "$SERVICE_STOPPED" == true && ( -f "$OLD_BINARY" || -f "$OLD_PLIST" ) ]]; then
@@ -201,6 +217,10 @@ fi
 # Vor dem Ersetzen stoppen: Der alte Dienst darf nicht mit der neuen Binary neu starten.
 SERVICE_STOPPED=true
 launchctl bootout "system/${SERVICE_LABEL}" 2>/dev/null || launchctl bootout system "$PLIST_PATH" 2>/dev/null || true
+if ! wait_until_unloaded; then
+    echo "Fehler: Der Dienst $SERVICE_LABEL läuft nach 30 Sekunden noch. Es wurde nichts ersetzt." >&2
+    exit 1
+fi
 
 # 3. Binary atomar installieren: neue Datei im Zielverzeichnis, dann rename.
 # mv ersetzt einen vorhandenen Symlink, statt ihm zu folgen.
