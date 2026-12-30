@@ -56,8 +56,8 @@ public enum ControllerLogic {
         return "Kälteschutz aktiv: \(String(format: "%.1f", temperature))°C – Laden ab \(config.coldProtectionCelsius + Int(coldRecoveryMarginCelsius))°C"
     }
 
-    private static func needsHeatProtection(config: BGConfig, battery: BatteryInfo,
-                                            previousDecision: ControllerDecision?) -> Bool {
+    static func needsHeatProtection(config: BGConfig, battery: BatteryInfo,
+                                    previousDecision: ControllerDecision?) -> Bool {
         let wasActive = previousDecision?.heatProtectionActive == true
         let configuredThreshold = config.heatProtectionCelsius > 0 ? config.heatProtectionCelsius
             : (wasActive ? previousDecision?.heatProtectionThresholdCelsius ?? 0 : 0)
@@ -108,6 +108,7 @@ public enum ControllerLogic {
         allowsAdapterDisconnect: Bool = true,
         specialHardwareVerified: Bool = false,
         systemChargeLimits: [Int] = [],
+        resumeCharging: Bool? = nil,
         now: Date = Date()
     ) -> ControllerDecision {
         if config.mode == .systemLimit {
@@ -311,7 +312,8 @@ public enum ControllerLogic {
             if let prev = previousDecision {
                 isCharging = prev.heatProtectionActive ? true : prev.chargingEnabled
             } else {
-                isCharging = battery.isCharging
+                // Nach dem Aufwachen meldet die Hardware noch „lädt nicht“, weil der Schlaf gesperrt hat.
+                isCharging = resumeCharging ?? battery.isCharging
             }
 
             return ControllerDecision(
@@ -464,28 +466,54 @@ public enum SleepChargePolicy: Equatable, Sendable {
     case release
     /// SMC-Ladesperre aktiv lassen; Netzteil bleibt verbunden.
     case inhibitCharging
-    /// macOS-Limit auf die nächste Stufe über dem aktuellen Ladestand setzen.
+    /// macOS-Limit nahe am Ladestand setzen, nie höher als im Wachzustand.
     case systemLimit(Int)
 
     public static func decide(config: BGConfig, battery: BatteryInfo, hasChargeControl: Bool,
-                              systemChargeLimits: [Int], now: Date = Date()) -> SleepChargePolicy {
+                              systemChargeLimits: [Int], previousDecision: ControllerDecision? = nil,
+                              now: Date = Date()) -> SleepChargePolicy {
         guard config.enabled, !config.isPaused(at: now),
-              config.mode != .native, config.mode != .direct, battery.pluggedIn, battery.percentAvailable else { return .release }
+              config.mode != .native, config.mode != .direct, battery.percentAvailable else { return .release }
         let effective = config.effective(at: now)
+        // Das selbst getrennte Netzteil meldet macOS als „nicht angesteckt“.
+        let plugged = battery.pluggedIn || previousDecision?.adapterConnected == false
+        // Zu heiß oder zu kalt, außer der Akku ist fast leer. Der Dienst kann im Schlaf nicht nachregeln.
+        let protect = battery.percent > ControllerLogic.temperatureReservePercent
+            && (ControllerLogic.needsHeatProtection(config: effective, battery: battery, previousDecision: previousDecision)
+                || ControllerLogic.needsColdProtection(config: effective, battery: battery, previousDecision: previousDecision))
+        // Am Akku nicht sperren: Beim späteren Anstecken gilt die jetzige Temperatur nicht mehr.
+        if protect && plugged && hasChargeControl { return .inhibitCharging }
         // Vollladen, Reise und Top Up haben Vorrang: dann wie bisher freigeben.
         guard !effective.chargeToFullOnce, effective.specialChargePlan == nil else { return .release }
         if config.mode == .systemLimit {
             // Ohne Opt-in bleibt das gesetzte macOS-Limit im Schlaf ohnehin in der Firmware aktiv.
-            guard config.stopChargingWhenSleeping,
-                  let limit = BGSystemChargeLimit.target(for: max(battery.percent, 1), available: systemChargeLimits) else { return .release }
+            guard config.stopChargingWhenSleeping, plugged,
+                  let target = BGSystemChargeLimit.target(for: effective.upperLimit, available: systemChargeLimits),
+                  let current = BGSystemChargeLimit.target(for: max(battery.percent, 1), available: systemChargeLimits),
+                  let lowest = systemChargeLimits.min()
+            else { return .release }
+            // Beim Stand halten, aber nie über das Ziel hinaus.
+            var limit: Int
+            if config.allowLimitsBelowSystemMinimum {
+                limit = max(BGSystemChargeLimit.directMinimum, min(battery.percent, effective.upperLimit))
+            } else {
+                limit = protect ? lowest : min(current, target)
+            }
+            // Und nie höher als wach: Der Temperaturschutz hält das Limit womöglich tiefer.
+            if let awake = previousDecision?.systemChargeLimit { limit = min(limit, awake) }
             return .systemLimit(limit)
         }
         guard hasChargeControl else { return .release }
+        let limited = config.mode == .auto && effective.upperLimit < 100
+        guard plugged else {
+            // Kurz nach dem aktiven Entladen meldet macOS das wieder verbundene Netzteil noch als getrennt.
+            return limited && effective.activeDischargeAboveUpper && battery.percent >= effective.upperLimit
+                ? .inhibitCharging : .release
+        }
         if config.stopChargingWhenSleeping { return .inhibitCharging }
         // Standard: Ein erreichtes Limit bleibt gesperrt, sonst lädt der Mac im Schlaf bis 100 %.
         // Unter der unteren Grenze darf er weiterladen: lieber über dem Ziel als leer aufwachen.
-        return config.mode == .auto && effective.upperLimit < 100 && battery.percent >= effective.lowerLimit
-            ? .inhibitCharging : .release
+        return limited && battery.percent >= effective.lowerLimit ? .inhibitCharging : .release
     }
 }
 
@@ -495,6 +523,8 @@ public final class BatteryController: @unchecked Sendable {
     private let hardware: ChargeHardware
     let systemLimit: SystemChargeLimitController
     private var previousDecision: ControllerDecision?
+    /// Ladeabsicht vor dem Schlaf, bis der erste Durchlauf danach entschieden hat.
+    private var resumeCharging: Bool?
     private var lastAppliedCharging: Bool?
     private var lastAppliedAdapter: Bool?
     private var lastAppliedMagSafeLED: SMCClient.MagSafeColor?
@@ -551,7 +581,8 @@ public final class BatteryController: @unchecked Sendable {
             hasChargeControl: hardware.hasChargeControl,
             hasDischargeControl: hardware.hasDischargeControl,
             allowsAdapterDisconnect: (desktop ?? DesktopEnvironment.snapshot()).allowsAdapterDisconnect,
-            systemChargeLimits: config.mode == .systemLimit ? systemLimit.availableLimits() : []
+            systemChargeLimits: config.mode == .systemLimit ? systemLimit.availableLimits() : [],
+            resumeCharging: resumeCharging
         )
 
         var controlFailed = false
@@ -636,13 +667,25 @@ public final class BatteryController: @unchecked Sendable {
                 message: "SMC-Steuerung fehlgeschlagen – Ladezustand konnte nicht angewendet werden")
         }
         previousDecision = decision
+        resumeCharging = nil
         return decision
     }
 
     /// Vor dem Schlaf: Freigabe oder, falls gewünscht, Laden angehalten lassen.
-    public func prepareForSleep(config: BGConfig, battery: BatteryInfo, dryRun: Bool, logger: ((String) -> Void)? = nil) {
+    public func prepareForSleep(config: BGConfig, battery: BatteryInfo, dryRun: Bool,
+                                desktop: DesktopEnvironment.Snapshot? = nil, logger: ((String) -> Void)? = nil) {
+        // Wie der Regeltakt: Bei externem Monitor gilt auch im Schlaf das Monitorprofil.
+        let config = BGDesktopProfileRule.resolve(config: config,
+            externalDisplay: (desktop ?? DesktopEnvironment.snapshot()).externalDisplayConnected).config
+        lock.lock()
+        let before = previousDecision
+        if let before {
+            resumeCharging = before.heatProtectionActive || before.chargingEnabled
+        }
+        lock.unlock()
         let policy = SleepChargePolicy.decide(config: config, battery: battery, hasChargeControl: hardware.hasChargeControl,
-            systemChargeLimits: config.mode == .systemLimit ? systemLimit.availableLimits() : [])
+            systemChargeLimits: config.mode == .systemLimit ? systemLimit.availableLimits() : [],
+            previousDecision: before)
         switch policy {
         case .release:
             if !dryRun { restoreNormal(logger: logger) }
@@ -664,8 +707,11 @@ public final class BatteryController: @unchecked Sendable {
                 restoreNormal(logger: logger)
             }
         case .systemLimit(let limit):
-            let success = systemLimit.apply(limit, dryRun: dryRun, logger: logger)
+            let success = systemLimit.apply(limit, allowDirect: config.allowLimitsBelowSystemMinimum,
+                                            dryRun: dryRun, logger: logger)
             logger?(success ? "Schlafmodus: macOS-Limit auf \(limit) % gesetzt." : "Schlafmodus: macOS-Limit unverändert.")
+            // Ein für den Temperaturschutz getrenntes Netzteil darf im Schlaf nicht getrennt bleiben.
+            if !dryRun { restoreNormal(logger: logger) }
         }
     }
 
