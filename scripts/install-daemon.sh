@@ -95,10 +95,77 @@ require_root_only_dir() {
 require_root_only_dir "/usr/local"
 require_root_only_dir "$(dirname "$TARGET_BINARY")"
 
+# Zustand für die Aufräumfunktion
+STAGE_DIR=""
+CONFIG_STAGE=""
+TARGET_STAGE="$(dirname "$TARGET_BINARY")/.batteryguardd.$$"
+PLIST_TARGET_STAGE="$PLIST_PATH.$$"
+OLD_BINARY=""
+OLD_PLIST=""
+SERVICE_STOPPED=false
+SERVICE_WAS_LOADED=false
+DONE=false
+
+# launchd benötigt nach bootout gelegentlich Zeit für die vollständige Freigabe.
+bootstrap_service() {
+    local attempt
+    for attempt in 1 2 3 4 5; do
+        if launchctl bootstrap system "$PLIST_PATH"; then
+            return 0
+        fi
+        sleep 1
+    done
+    return 1
+}
+
+# Legt eine gesicherte Datei wie bei der Installation zurück: daneben schreiben, dann umbenennen.
+put_back() {
+    local backup="$1" stage="$2" target="$3" mode="$4"
+    install -o root -g wheel -m "$mode" "$backup" "$stage" && mv -f "$stage" "$target"
+}
+
+# Gestartet wird der bisherige Dienst nur, wenn er vorher geladen war.
+restore_old_daemon() {
+    echo "--> Installation abgebrochen. Stelle den bisherigen Stand wieder her..." >&2
+    launchctl bootout "system/${SERVICE_LABEL}" 2>/dev/null
+    local restored=true
+    if [[ -f "$OLD_BINARY" ]] && ! put_back "$OLD_BINARY" "$TARGET_STAGE" "$TARGET_BINARY" 0755; then
+        restored=false
+    fi
+    if [[ -f "$OLD_PLIST" ]] && ! put_back "$OLD_PLIST" "$PLIST_TARGET_STAGE" "$PLIST_PATH" 0644; then
+        restored=false
+    fi
+    if [[ "$restored" != true ]]; then
+        echo "Fehler: Die bisherigen Dateien konnten nicht zurückgelegt werden. Bitte die Installation wiederholen." >&2
+    elif [[ "$SERVICE_WAS_LOADED" == true && -f "$OLD_BINARY" && -f "$OLD_PLIST" ]]; then
+        if bootstrap_service; then
+            echo "--> Der bisherige Dienst läuft wieder." >&2
+        else
+            echo "Fehler: Der bisherige Dienst konnte nicht gestartet werden. Bitte den Mac neu starten oder die Installation wiederholen." >&2
+        fi
+    fi
+}
+
+# Einzige EXIT-Falle: Nach einem Abbruch kommt der bisherige Dienst zurück, Zwischendateien
+# verschwinden immer, und ein Abbruch endet nie mit Erfolg.
+cleanup() {
+    local status=$?
+    set +e
+    if [[ "$DONE" != true ]]; then
+        if [[ "$SERVICE_STOPPED" == true && ( -f "$OLD_BINARY" || -f "$OLD_PLIST" ) ]]; then
+            restore_old_daemon
+        fi
+        if (( status == 0 )); then status=1; fi
+    fi
+    rm -f "$CONFIG_STAGE" "$TARGET_STAGE" "$PLIST_TARGET_STAGE"
+    rm -rf "$STAGE_DIR"
+    exit "$status"
+}
+
 # Quelle zuerst in ein root-eigenes Verzeichnis kopieren und dort prüfen:
 # Die geprüfte Kopie kann danach kein Benutzerprozess mehr austauschen.
 STAGE_DIR="$(mktemp -d /private/var/tmp/bguard-install.XXXXXX)"
-trap 'rm -rf "$STAGE_DIR"' EXIT
+trap cleanup EXIT
 STAGED_BINARY="$STAGE_DIR/batteryguardd"
 cp "$DAEMON_SRC" "$STAGED_BINARY"
 chown root:wheel "$STAGED_BINARY"
@@ -118,7 +185,21 @@ if [[ -n "$EXPECTED_TEAM_ID" ]]; then
     fi
 fi
 
+# Den bisherigen Stand merken: Scheitert ab hier etwas, legt die Aufräumfunktion ihn zurück.
+if [[ -f "$TARGET_BINARY" && ! -L "$TARGET_BINARY" ]]; then
+    OLD_BINARY="$STAGE_DIR/batteryguardd.bisher"
+    cp "$TARGET_BINARY" "$OLD_BINARY"
+fi
+if [[ -f "$PLIST_PATH" && ! -L "$PLIST_PATH" ]]; then
+    OLD_PLIST="$STAGE_DIR/daemon.plist.bisher"
+    cp "$PLIST_PATH" "$OLD_PLIST"
+fi
+if launchctl print "system/${SERVICE_LABEL}" >/dev/null 2>&1; then
+    SERVICE_WAS_LOADED=true
+fi
+
 # Vor dem Ersetzen stoppen: Der alte Dienst darf nicht mit der neuen Binary neu starten.
+SERVICE_STOPPED=true
 launchctl bootout "system/${SERVICE_LABEL}" 2>/dev/null || launchctl bootout system "$PLIST_PATH" 2>/dev/null || true
 
 # 3. Binary atomar installieren: neue Datei im Zielverzeichnis, dann rename.
@@ -128,7 +209,6 @@ if [[ -d "$TARGET_BINARY" && ! -L "$TARGET_BINARY" ]]; then
     echo "Fehler: $TARGET_BINARY ist ein Verzeichnis." >&2
     exit 1
 fi
-TARGET_STAGE="$(dirname "$TARGET_BINARY")/.batteryguardd.$$"
 install -o root -g wheel -m 0755 "$STAGED_BINARY" "$TARGET_STAGE"
 mv -f "$TARGET_STAGE" "$TARGET_BINARY"
 
@@ -160,12 +240,10 @@ fi
 # A fresh inode also revokes writable descriptors held from the legacy 0666 file.
 # The old daemon has stopped; the new service has not started yet.
 CONFIG_STAGE=$(mktemp "$TARGET_DIR/.config-migration.XXXXXX")
-trap 'rm -f "$CONFIG_STAGE"; rm -rf "$STAGE_DIR"' EXIT
 cat "$CONFIG_FILE" > "$CONFIG_STAGE"
 chown root:wheel "$CONFIG_STAGE"
 chmod 0644 "$CONFIG_STAGE"
 mv -f "$CONFIG_STAGE" "$CONFIG_FILE"
-trap 'rm -rf "$STAGE_DIR"' EXIT
 
 # 5. LaunchDaemon-Plist schreiben
 echo "--> Schreibe LaunchDaemon-Konfiguration nach $PLIST_PATH..."
@@ -195,30 +273,25 @@ cat << EOF > "$PLIST_STAGE"
 EOF
 
 plutil -lint "$PLIST_STAGE" >/dev/null
-install -o root -g wheel -m 0644 "$PLIST_STAGE" "$PLIST_PATH.$$"
-mv -f "$PLIST_PATH.$$" "$PLIST_PATH"
+install -o root -g wheel -m 0644 "$PLIST_STAGE" "$PLIST_TARGET_STAGE"
+mv -f "$PLIST_TARGET_STAGE" "$PLIST_PATH"
 
 # 6. Alten Dienst beenden (falls geladen) und neuen Dienst aktivieren
 echo "--> Lade LaunchDaemon..."
 launchctl enable "system/${SERVICE_LABEL}"
 
 echo "--> Registriere Dienst mit launchctl bootstrap..."
-# launchd benötigt nach bootout gelegentlich Zeit für die vollständige Freigabe.
-BOOTSTRAPPED=false
-for attempt in 1 2 3 4 5; do
-    if launchctl bootstrap system "$PLIST_PATH"; then
-        BOOTSTRAPPED=true
-        break
+if ! bootstrap_service; then
+    echo "Fehler: Dienst konnte nicht registriert werden." >&2
+    if [[ -z "$OLD_BINARY" && -z "$OLD_PLIST" ]]; then
+        echo "Binary und Plist bleiben für einen erneuten Start erhalten." >&2
     fi
-    sleep 1
-done
-if [[ "$BOOTSTRAPPED" != true ]]; then
-    echo "Fehler: Dienst konnte nicht registriert werden. Binary und Plist bleiben für einen erneuten Start erhalten." >&2
     exit 1
 fi
 
 echo "--> Starte Dienst mit launchctl kickstart..."
 launchctl kickstart -k "system/${SERVICE_LABEL}"
+DONE=true
 
 echo "==> Installation erfolgreich abgeschlossen!"
 echo "    Dienst:   $SERVICE_LABEL"
