@@ -16,9 +16,13 @@ struct RestoreTests {
     private final class SleepState {
         var marker = true
         var disabled = true
+        var writable = true
         var guardian: ClamshellSleepGuard {
-            ClamshellSleepGuard(driver: .init(setSleepDisabled: { self.disabled = $0; return true }, sleepNow: {},
-                                              markerExists: { self.marker }, setMarker: { self.marker = $0 }))
+            ClamshellSleepGuard(driver: .init(setSleepDisabled: {
+                guard self.writable else { return false }
+                self.disabled = $0
+                return true
+            }, sleepNow: {}, markerExists: { self.marker }, setMarker: { self.marker = $0 }))
         }
     }
 
@@ -88,6 +92,39 @@ struct RestoreTests {
         #expect(!restore(nil, power: power, sleep: sleep))
         #expect(!sleep.disabled && !sleep.marker)
         #expect(power.saved == nil)
+    }
+
+    @Test func sleepLockMarkerIsOnlyClearedAfterASuccessfulReset() {
+        let sleep = SleepState()
+        sleep.writable = false
+        #expect(!sleep.guardian.recoverAfterCrash(logger: { _ in }))
+        #expect(sleep.marker && sleep.disabled)
+        sleep.writable = true
+        #expect(sleep.guardian.recoverAfterCrash(logger: { _ in }))
+        #expect(!sleep.marker && !sleep.disabled)
+        // Ohne Marker ist nichts offen.
+        sleep.writable = false
+        #expect(sleep.guardian.recoverAfterCrash(logger: { _ in }))
+    }
+
+    @Test func restoreFailsWhenTheSleepLockStays() {
+        let sleep = SleepState()
+        sleep.writable = false
+        var warnings: [String] = []
+        #expect(!restore(FakeChargeHardware(), sleep: sleep, warn: { warnings.append($0) }))
+        #expect(sleep.marker && sleep.disabled)
+        #expect(warnings.contains { $0.contains("Schlafsperre") })
+    }
+
+    /// Das Beenden des Dienstes (SIGTERM bei der Deinstallation) läuft vor `--restore`.
+    @Test func failedReleaseKeepsTheMarkerForTheNextAttempt() {
+        let sleep = SleepState()
+        let guardian = sleep.guardian
+        guardian.reconcile(wanted: true, pluggedIn: true, lidClosed: false, dryRun: false, logger: { _ in })
+        sleep.writable = false
+        guardian.release()
+        #expect(sleep.marker && sleep.disabled)
+        #expect(!guardian.isActive)
     }
 
     @Test func restoreFailsWhilePowerModesArePending() {

@@ -70,7 +70,9 @@ if [[ -x "$TARGET_BINARY" ]]; then
         echo "Fehler: '$TARGET_BINARY --restore' ist fehlgeschlagen." >&2
         RESTORED=false
     fi
-    if ! "$TARGET_BINARY" --restore-system-limit; then
+    # Ohne Merkdatei hat B-Guard das Limit nicht geändert. Ältere Dienste kennen die Option
+    # zudem nicht und würden stattdessen als Dienst starten.
+    if [[ -f "$TARGET_DIR/system-limit-original.json" ]] && ! "$TARGET_BINARY" --restore-system-limit; then
         echo "Fehler: Apples ursprüngliches Ladelimit konnte nicht zurückgesetzt werden." >&2
         RESTORED=false
     fi

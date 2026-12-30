@@ -26,7 +26,8 @@ enum BGDaemonArguments {
 enum BGDaemonRestore {
     /// `hardware` ist nil, wenn AppleSMC nicht erreichbar ist. Sonst sähe jeder Schlüssel „nicht
     /// vorhanden“ aus und der Erfolg wäre falsch; Schlafsperre und Energiemodi werden trotzdem
-    /// zurückgesetzt. Über den Erfolg entscheiden Schalter und Energiemodi, nicht die MagSafe-LED.
+    /// zurückgesetzt. Über den Erfolg entscheiden Schalter, Schlafsperre und Energiemodi, nicht
+    /// die MagSafe-LED.
     static func run(hardware: ChargeHardware?, sleepGuard: ClamshellSleepGuard, powerMode: PowerModeController,
                     log: (String) -> Void, warn: (String) -> Void) -> Bool {
         var switchesRestored = false
@@ -37,10 +38,11 @@ enum BGDaemonRestore {
         } else {
             warn("AppleSMC nicht erreichbar; Laden und Netzteil wurden nicht zurückgesetzt.")
         }
-        sleepGuard.recoverAfterCrash(logger: log)
+        let sleepRestored = sleepGuard.recoverAfterCrash(logger: log)
+        if !sleepRestored { warn("Schlafsperre noch aktiv; von Hand: sudo pmset -a disablesleep 0") }
         // Von B-Guard umgestellte Energiemodi gehen auf den Wert vor dem ersten Eingriff zurück.
         powerMode.restoreSaved(dryRun: false, logger: log)
         if powerMode.hasSavedLevels { warn("Energiemodus konnte nicht zurückgesetzt werden.") }
-        return switchesRestored && !powerMode.hasSavedLevels
+        return switchesRestored && sleepRestored && !powerMode.hasSavedLevels
     }
 }

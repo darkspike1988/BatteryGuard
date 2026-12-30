@@ -54,6 +54,7 @@ class UninstallDaemonTests(unittest.TestCase):
         self.config = self.target_dir / "config.json"
         self.config.write_text("{}", encoding="utf-8")
         self.low_power_state = self.target_dir / "lowpowermode-before.txt"
+        self.original_limit = self.target_dir / "system-limit-original.json"
         self.plist = root / "daemon.plist"
         self.plist.write_text("<plist/>", encoding="utf-8")
         self.log = root / "batteryguard.log"
@@ -99,7 +100,18 @@ class UninstallDaemonTests(unittest.TestCase):
         calls = self.calls()
         self.assertLess(calls.index("launchctl bootout system/com.batteryguard.daemon"),
                         calls.index("batteryguardd --restore"))
-        self.assertIn("batteryguardd --restore-system-limit", calls)
+
+    def test_limit_restore_runs_with_saved_original(self):
+        self.original_limit.write_text("80", encoding="utf-8")
+        result = self.uninstall()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("batteryguardd --restore-system-limit", self.calls())
+
+    def test_limit_restore_is_skipped_without_saved_original(self):
+        # Ältere Dienste kennen die Option nicht und würden stattdessen als Dienst starten.
+        result = self.uninstall()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("batteryguardd --restore-system-limit", self.calls())
 
     def test_success_without_purge_keeps_config(self):
         self.low_power_state.write_text("1", encoding="utf-8")
@@ -128,6 +140,7 @@ class UninstallDaemonTests(unittest.TestCase):
         self.assertIn(f'sudo bash "{self.script}" --purge', result.stderr)
 
     def test_failed_limit_restore_keeps_binary(self):
+        self.original_limit.write_text("80", encoding="utf-8")
         result = self.uninstall(FAIL="--restore-system-limit")
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue(self.binary.exists())
@@ -152,6 +165,7 @@ class UninstallDaemonTests(unittest.TestCase):
         self.assertIn("erneut", result.stderr)
 
     def test_force_removes_despite_failed_restore(self):
+        self.original_limit.write_text("80", encoding="utf-8")
         result = self.uninstall("--purge", "--force", FAIL="--restore --restore-system-limit")
         self.assertEqual(result.returncode, 0, result.stderr)
         for path in (self.binary, self.plist, self.target_dir, self.log):
