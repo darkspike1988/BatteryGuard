@@ -9,6 +9,7 @@ struct ScheduledTasksView: View {
     @State private var start = Date().addingTimeInterval(3600)
     @State private var recurrence: ScheduledRule.Recurrence = .daily
     @State private var kind: BGScheduledAction.Kind = .profile
+    @State private var editKind: BGScheduledAction.Kind?
     @State private var profileKey = BGProfile.everyday.rawValue
     @State private var profileSnapshot: BGSavedProfile?
     @State private var profileStore = SavedProfileStore(loadImmediately: false)
@@ -93,12 +94,7 @@ struct ScheduledTasksView: View {
                     ForEach(ScheduledRule.Recurrence.allCases, id: \.self) { value in Text(recurrenceTitle(value)).tag(value) }
                 }
                 Picker("Aktion", selection: $kind) {
-                    Text("Profil anwenden").tag(BGScheduledAction.Kind.profile)
-                    Text("Ladelimit setzen").tag(BGScheduledAction.Kind.limit)
-                    Text("Schutz pausieren").tag(BGScheduledAction.Kind.pause)
-                    Text("Top Up bis Abstecken").tag(BGScheduledAction.Kind.topUp)
-                    Text("Ladestand halten · Hardware-Abnahme offen").tag(BGScheduledAction.Kind.hold)
-                    Text("Einmal entladen · Hardware-Abnahme offen").tag(BGScheduledAction.Kind.discharge)
+                    ForEach(Self.selectableKinds(editing: editKind), id: \.self) { value in kindTitle(value).tag(value) }
                 }
                 if kind == .profile {
                     Picker("Profil", selection: $profileKey) {
@@ -135,6 +131,7 @@ struct ScheduledTasksView: View {
         recurrence = task?.schedule.recurrence ?? .daily
         zone = task?.schedule.timeZoneIdentifier ?? TimeZone.current.identifier
         kind = task?.action.kind ?? .profile; enabled = task?.enabled ?? true
+        editKind = task?.action.kind
         catchUp = task?.catchUp ?? false; minutes = task?.action.minutes ?? 480
         target = task?.action.targetPercent ?? 50
         profileSnapshot = task?.action.profile
@@ -180,6 +177,21 @@ struct ScheduledTasksView: View {
     private func perform(_ request: BGChargingActionRequest) {
         do { _ = try configStore.performAPIAction(request); error = nil }
         catch { self.error = error.localizedDescription }
+    }
+    /// Halten und Einmalentladung sind bis zur Hardware-Abnahme gesperrt und werden
+    /// nur für Zeitpläne angeboten, die diese Aktion schon haben.
+    static func selectableKinds(editing: BGScheduledAction.Kind?) -> [BGScheduledAction.Kind] {
+        [.profile, .limit, .pause, .topUp] + [.hold, .discharge].filter { $0 == editing }
+    }
+    private func kindTitle(_ value: BGScheduledAction.Kind) -> Text {
+        switch value {
+        case .profile: Text("Profil anwenden")
+        case .limit: Text("Ladelimit setzen")
+        case .pause: Text("Schutz pausieren")
+        case .topUp: Text("Top Up bis Abstecken")
+        case .hold: Text("Ladestand halten · Hardware-Abnahme offen")
+        case .discharge: Text("Einmal entladen · Hardware-Abnahme offen")
+        }
     }
     private func recurrenceTitle(_ value: ScheduledRule.Recurrence) -> String {
         switch value {
