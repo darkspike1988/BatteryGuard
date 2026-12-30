@@ -103,8 +103,9 @@ final class StatusStore: Sendable {
     func refreshStatus() {
         if diagnosticsVisible && !isPreview { systemDiagnostics = systemReader.read() }
         configRefresh?()
-        // Der Energiefluss liest die IORegistry; nur für sichtbare Ansichten laufend erneuern.
-        if isForeground || powerFlow == nil { self.powerFlow = reader() }
+        // Der Energiefluss liest die IORegistry. Sichtbare Ansichten erneuern ihn laufend; im
+        // Hintergrund nur, wenn er veraltet ist, weil die Auffälligkeitsprüfung alte Werte verwirft.
+        if isForeground || powerFlow?.isFresh() != true { self.powerFlow = reader() }
         let statusPath = BGPaths.status
         let fileManager = FileManager.default
         

@@ -26,14 +26,14 @@ struct Analysis09Tests {
     @Test func lifetimeAnalysisUsesOnlyMeasuredValues() {
         let samples = [sample(10, temperature: 20, watts: -10), sample(50, temperature: 30, watts: 20),
                        sample(90, temperature: 40, watts: nil), sample(85, temperature: nil, watts: -6)]
-        let analysis = BGLifetimeAnalysis.analyze(samples: samples, capacityDays: [day(-60, ratio: 0.95, cycles: 100), day(0, ratio: 0.93, cycles: 130)])
+        let analysis = BGLifetimeAnalysis.analyze(samples: samples, capacityDays: [day(-60, ratio: 95, cycles: 100), day(0, ratio: 93, cycles: 130)])
         #expect(analysis.temperatureMinimum == 20 && analysis.temperatureMaximum == 40 && analysis.temperatureMean == 30)
         #expect(analysis.bands.low == 0.25 && analysis.bands.high == 0.5 && analysis.bands.middle == 0.25)
         #expect(analysis.averageChargeWatts == 20 && analysis.averageDischargeWatts == 8)
         #expect(analysis.capacityFirst == 95 && analysis.capacityLast == 93)
         #expect(analysis.capacityChangePerMonth.map { abs($0 + 1.0147) < 0.01 } == true)
         #expect(analysis.cyclesPerMonth.map { abs($0 - 15.22) < 0.05 } == true)
-        let short = BGLifetimeAnalysis.analyze(samples: [], capacityDays: [day(-10, ratio: 0.95, cycles: 1), day(0, ratio: 0.94, cycles: 2)])
+        let short = BGLifetimeAnalysis.analyze(samples: [], capacityDays: [day(-10, ratio: 95, cycles: 1), day(0, ratio: 94, cycles: 2)])
         #expect(short.capacityChangePerMonth == nil && short.cyclesPerMonth == nil && short.temperatureMean == nil)
     }
 

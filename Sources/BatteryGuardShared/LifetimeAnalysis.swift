@@ -37,7 +37,8 @@ public struct BGLifetimeAnalysis: Equatable, Sendable {
         let first = days.first, last = days.last
         let spanDays = (first?.day).flatMap { start in (last?.day).map { $0.timeIntervalSince(start) / 86_400 } } ?? 0
         let months = spanDays / 30.44
-        let capacityFirst = first.map { $0.mean * 100 }, capacityLast = last.map { $0.mean * 100 }
+        // Die Tageswerte sind bereits Prozent (maximale / Design-Kapazität × 100).
+        let capacityFirst = first?.mean, capacityLast = last?.mean
         let cyclesFirst = days.lazy.compactMap(\.cycleMean).first, cyclesLast = days.reversed().lazy.compactMap(\.cycleMean).first
         return BGLifetimeAnalysis(
             observedMinutes: samples.count,

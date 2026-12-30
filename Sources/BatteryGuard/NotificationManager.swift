@@ -2,6 +2,36 @@ import Foundation
 import UserNotifications
 import BatteryGuardShared
 
+/// Jede Auffälligkeit höchstens einmal melden, bis sie verschwindet. „Netzteil liefert keinen Strom“
+/// erst nach zwei Messungen in Folge: Im Hintergrund sieht die Prüfung einzelne Messwerte, und ein
+/// einzelner, etwa direkt nach dem Anstecken, belegt noch nichts.
+struct AnomalyNotificationPolicy {
+    private var notified: Set<String> = []
+    private var firstMissingPowerSample: Date?
+
+    /// `sampledAt` unterscheidet Messungen: Derselbe Messwert zählt nicht doppelt.
+    mutating func anomaliesToNotify(_ anomalies: [BGChargeAnomaly], sampledAt: Date?) -> [BGChargeAnomaly] {
+        var confirmed = anomalies
+        if !anomalies.contains(.externalPowerMissing) {
+            firstMissingPowerSample = nil
+        } else if firstMissingPowerSample == nil || firstMissingPowerSample == sampledAt {
+            firstMissingPowerSample = sampledAt
+            confirmed.removeAll { $0 == .externalPowerMissing }
+        }
+        let new = confirmed.filter { !notified.contains(Self.key($0)) }
+        notified = Set(confirmed.map(Self.key))
+        return new
+    }
+
+    private static func key(_ anomaly: BGChargeAnomaly) -> String {
+        switch anomaly {
+        case .overLimit: "overLimit"
+        case .appleCalibration: "appleCalibration"
+        case .externalPowerMissing: "externalPowerMissing"
+        }
+    }
+}
+
 @MainActor
 final class NotificationManager: Sendable {
     static let shared = NotificationManager()
@@ -9,7 +39,7 @@ final class NotificationManager: Sendable {
     private var lowBatteryPolicy = LowBatteryWarningPolicy()
     private var didNotifyUpperLimit: Bool = false
     private var didNotifyHeat: Bool = false
-    private var notifiedAnomalies: Set<String> = []
+    private var anomalyPolicy = AnomalyNotificationPolicy()
     private var didNotifyThermal: Bool = false
     private var coldCharging = BGColdChargingPolicy()
 
@@ -113,15 +143,13 @@ final class NotificationManager: Sendable {
         }
     }
     
-    /// Jede Auffälligkeit höchstens einmal melden, bis sie verschwindet.
     func checkAnomalies(status: BGStatus, config: BGConfig, powerFlow: BGPowerFlowSample?) {
         guard Bundle.main.bundleIdentifier != nil else { return }
         guard UserDefaults.standard.object(forKey: "bg.notifyAnomalies") as? Bool ?? true else { return }
         let fresh = powerFlow.flatMap { $0.isFresh() ? $0 : nil }
         let anomalies = BGChargeAnomaly.evaluate(status: status, config: config,
                                                  inputWatts: fresh?.inputWatts, batteryWatts: fresh?.batteryWatts)
-        let keys = Set(anomalies.map(Self.key))
-        for anomaly in anomalies where !notifiedAnomalies.contains(Self.key(anomaly)) {
+        for anomaly in anomalyPolicy.anomaliesToNotify(anomalies, sampledAt: fresh?.sampledAt) {
             switch anomaly {
             case .overLimit(let percent, let limit):
                 send(title: L("Über das Limit geladen"),
@@ -133,15 +161,6 @@ final class NotificationManager: Sendable {
                 send(title: L("Netzteil liefert keinen Strom"),
                      body: L("Ein Netzteil ist gemeldet, der Mac läuft aber vom Akku. Manche USB-C-Monitore und Docks liefern zeitweise keine Leistung. Monitor oder Kabel kurz trennen und neu verbinden."))
             }
-        }
-        notifiedAnomalies = keys
-    }
-
-    private static func key(_ anomaly: BGChargeAnomaly) -> String {
-        switch anomaly {
-        case .overLimit: "overLimit"
-        case .appleCalibration: "appleCalibration"
-        case .externalPowerMissing: "externalPowerMissing"
         }
     }
 
