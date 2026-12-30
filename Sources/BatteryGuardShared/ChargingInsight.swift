@@ -57,6 +57,12 @@ public extension BGStatus {
         chargeCapability?.adapterSwitchAvailable
             ?? smcKeysDetected.contains { BGChargeCapability.adapterKeys.contains($0) }
     }
+
+    /// Im Automatikmodus ohne separate Ladesperre kann der Dienst das Laden weder bei Hitze noch bei Kälte anhalten.
+    func temperatureProtectionIneffective(for config: BGConfig) -> Bool {
+        config.mode == .auto && !hasChargeInhibit
+            && (config.heatProtectionCelsius > 0 || config.coldProtectionCelsius > 0)
+    }
 }
 
 /// Erklärt in Alltagssprache, warum der Mac gerade lädt, hält oder auf 100 % steht.

@@ -88,7 +88,7 @@ final class ControllerRig {
 
     @discardableResult
     func step(_ config: BGConfig, _ battery: BatteryInfo) -> ControllerDecision {
-        controller.step(config: config.sanitized(), battery: battery, dryRun: false, desktop: desktop)
+        return controller.step(config: config.sanitized(), battery: battery, dryRun: false, desktop: desktop)
     }
 
     func sleep(_ config: BGConfig, _ battery: BatteryInfo) {

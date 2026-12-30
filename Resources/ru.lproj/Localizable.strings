@@ -1301,3 +1301,4 @@
 "Dauer: %lld Minuten" = "Длительность: %lld мин";
 "Die untere Grenze liegt fünf Prozentpunkte darunter." = "Нижняя граница на пять процентных пунктов ниже.";
 "Ladelimit: %lld %%" = "Лимит зарядки: %lld %%";
+"Dieser Mac hat keine separate Ladesperre: Im Modus „Automatisch“ halten Hitze- und Kälteschutz das Laden nicht an. Der Modus „macOS-Limit“ kann bremsen, solange der Mac wach ist; unter 80 % braucht er dafür den Netzteil-Schalter oder die direkten Werte." = "На этом Mac нет отдельной блокировки зарядки: в режиме «Автоматически» защита от перегрева и холода не останавливает зарядку. Режим «Лимит macOS» может сдерживать зарядку, пока Mac не спит; ниже 80 % для этого нужен переключатель адаптера или прямые значения.";

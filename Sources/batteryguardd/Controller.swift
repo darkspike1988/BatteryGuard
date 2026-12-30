@@ -14,6 +14,8 @@ public struct ControllerDecision: Sendable, Equatable {
     /// Natives macOS-Ladelimit, das im macOS-Limit-Modus gesetzt werden soll (nil = nicht anfassen).
     public var systemChargeLimit: Int? = nil
     public var coldProtectionActive: Bool = false
+    /// Der Temperaturschutz hat die Akkureserve erreicht und hält das Netzteil bis zu seinem Ende verbunden.
+    public var temperatureReserveReached: Bool = false
     /// Tatsächlich angestrebter Ladestand im macOS-Limit-Modus (beim Halten unter der Mindeststufe das Profilziel).
     public var effectiveTargetPercent: Int? = nil
 
@@ -77,21 +79,30 @@ public enum ControllerLogic {
         return "Hitzeschutz aktiv: \(String(format: "%.1f", temperature))°C – Freigabe nach Abkühlung"
     }
 
-    private static func preservingHeat(_ decision: ControllerDecision, config: BGConfig,
-                                       battery: BatteryInfo, previousDecision: ControllerDecision?,
-                                       hasChargeControl: Bool, now: Date) -> ControllerDecision {
-        guard config.enabled, !config.isPaused(at: now), config.mode != .native, config.mode != .direct,
-              (needsHeatProtection(config: config, battery: battery, previousDecision: previousDecision)
-                || (config.heatProtectionCelsius > 0 && (battery.temperatureCelsius.map { $0.isFinite && $0 >= Double(config.heatProtectionCelsius) } ?? false))) else { return decision }
+    /// Endet ein Sonderplan oder fehlt der Ladestand, bleibt ein nötiger Temperaturschutz trotzdem bestehen.
+    private static func preservingProtection(_ decision: ControllerDecision, config: BGConfig,
+                                             battery: BatteryInfo, previousDecision: ControllerDecision?,
+                                             hasChargeControl: Bool, now: Date) -> ControllerDecision {
+        guard config.enabled, !config.isPaused(at: now), config.mode != .native, config.mode != .direct else { return decision }
+        let hot = needsHeatProtection(config: config, battery: battery, previousDecision: previousDecision)
+            || (config.heatProtectionCelsius > 0 && (battery.temperatureCelsius.map { $0.isFinite && $0 >= Double(config.heatProtectionCelsius) } ?? false))
+        // Ohne Ladesperre lässt sich gegen Kälte nichts tun; dann bleibt die Entscheidung unverändert.
+        let cold = !hot && hasChargeControl
+            && needsColdProtection(config: config, battery: battery, previousDecision: previousDecision)
+        guard hot || cold else { return decision }
         var protected = decision
-        protected.heatProtectionActive = true
-        protected.heatProtectionThresholdCelsius = config.heatProtectionCelsius > 0
-            ? config.heatProtectionCelsius : previousDecision?.heatProtectionThresholdCelsius
         protected.adapterConnected = true
+        if hot {
+            protected.heatProtectionActive = true
+            protected.heatProtectionThresholdCelsius = config.heatProtectionCelsius > 0
+                ? config.heatProtectionCelsius : previousDecision?.heatProtectionThresholdCelsius
+        } else {
+            protected.coldProtectionActive = true
+        }
         if hasChargeControl {
             protected.chargingEnabled = false
             protected.state = .holding
-            protected.message = heatMessage(battery: battery)
+            protected.message = hot ? heatMessage(battery: battery) : coldMessage(config: config, battery: battery)
         } else {
             protected.message = "Hitzeschutz erforderlich – ohne separate Ladesteuerung kann Laden nicht gesperrt werden"
         }
@@ -135,12 +146,17 @@ public enum ControllerLogic {
                     chargingEnabled: true, adapterConnected: true,
                     message: supported ? outcome.reason : "Sonderaktion auf dieser Hardware nicht bestätigt – Normalbetrieb wiederhergestellt")
                 decision.completedSpecialRequestID = plan.requestID
-                return preservingHeat(decision, config: config, battery: battery,
+                return preservingProtection(decision, config: config, battery: battery,
                     previousDecision: previousDecision, hasChargeControl: hasChargeControl, now: now)
             }
             if needsHeatProtection(config: config, battery: battery, previousDecision: previousDecision) {
                 decision = ControllerDecision(state: .holding, chargingEnabled: false, adapterConnected: true,
                     message: heatMessage(battery: battery), heatProtectionActive: true, heatProtectionThresholdCelsius: config.heatProtectionCelsius > 0 ? config.heatProtectionCelsius : previousDecision?.heatProtectionThresholdCelsius)
+            } else if plan.kind != .discharge,
+                      needsColdProtection(config: config, battery: battery, previousDecision: previousDecision) {
+                decision = ControllerDecision(state: .holding, chargingEnabled: false, adapterConnected: true,
+                    message: coldMessage(config: config, battery: battery))
+                decision.coldProtectionActive = true
             } else if power == .disconnected {
                 decision = ControllerDecision(state: .onBattery, chargingEnabled: true, adapterConnected: true, message: outcome.reason)
             } else {
@@ -152,7 +168,8 @@ public enum ControllerLogic {
                 case .hold:
                     let charging = battery.percent >= plan.targetPercent ? false
                         : battery.percent < max(5, plan.targetPercent - 2) ? true
-                        : (previousDecision?.heatProtectionActive == true ? true : previousDecision?.chargingEnabled ?? battery.isCharging)
+                        : (previousDecision?.heatProtectionActive == true || previousDecision?.coldProtectionActive == true
+                            ? true : previousDecision?.chargingEnabled ?? battery.isCharging)
                     decision = ControllerDecision(state: charging ? .charging : .holding,
                         chargingEnabled: charging, adapterConnected: true, message: outcome.reason)
                 case .discharge:
@@ -164,7 +181,7 @@ public enum ControllerLogic {
             return decision
         }
         guard battery.percentAvailable else {
-            return preservingHeat(ControllerDecision(state: .unsupported, chargingEnabled: true, adapterConnected: true,
+            return preservingProtection(ControllerDecision(state: .unsupported, chargingEnabled: true, adapterConnected: true,
                 message: "Ladestand nicht verfügbar – Normalbetrieb wiederhergestellt"), config: config,
                 battery: battery, previousDecision: previousDecision, hasChargeControl: hasChargeControl, now: now)
         }
@@ -310,7 +327,8 @@ public enum ControllerLogic {
             // Zwischen lowerLimit und upperLimit: Vorherigen Zustand beibehalten
             let isCharging: Bool
             if let prev = previousDecision {
-                isCharging = prev.heatProtectionActive ? true : prev.chargingEnabled
+                // Nach einer Schutzpause weiterladen; die Sperre selbst ist keine Entscheidung des Reglers.
+                isCharging = prev.heatProtectionActive || prev.coldProtectionActive ? true : prev.chargingEnabled
             } else {
                 // Nach dem Aufwachen meldet die Hardware noch „lädt nicht“, weil der Schlaf gesperrt hat.
                 isCharging = resumeCharging ?? battery.isCharging
@@ -437,14 +455,14 @@ public enum ControllerLogic {
         }
         // Feste Reserve: Auf Firmware, die bei `CHIE = 08` doch entlädt, darf der Mac nicht leerlaufen.
         let reserveReached = battery.percent <= temperatureReservePercent
-            || ((previousDecision?.heatProtectionActive == true || previousDecision?.coldProtectionActive == true)
-                && previousDecision?.adapterConnected == true && previousDecision?.systemChargeLimit != nil)
+            || (plugged && previousDecision?.temperatureReserveReached == true)
         let hold = canHold && plugged && !reserveReached
         let base = heat ? heatMessage(battery: battery) : coldMessage(config: config, battery: battery)
         let suffix = hold ? "Laden über den Netzteil-Schalter angehalten"
             : (battery.percent < minimum ? "macOS-Limit \(minimum) %, darunter lädt macOS weiter" : "macOS-Limit vorübergehend \(minimum) %")
         var result = ControllerDecision(state: .holding, chargingEnabled: !hold, adapterConnected: !hold,
                                         message: base + " · " + suffix)
+        result.temperatureReserveReached = reserveReached
         result.systemChargeLimit = minimum
         result.effectiveTargetPercent = minimum
         result.heatProtectionActive = heat
@@ -680,7 +698,7 @@ public final class BatteryController: @unchecked Sendable {
         lock.lock()
         let before = previousDecision
         if let before {
-            resumeCharging = before.heatProtectionActive || before.chargingEnabled
+            resumeCharging = before.heatProtectionActive || before.coldProtectionActive || before.chargingEnabled
         }
         lock.unlock()
         let policy = SleepChargePolicy.decide(config: config, battery: battery, hasChargeControl: hardware.hasChargeControl,
