@@ -1,4 +1,5 @@
 import Foundation
+import ServiceManagement
 import Testing
 import BatteryGuardShared
 @testable import BatteryGuard
@@ -197,27 +198,128 @@ struct NormalOperationTests {
         #expect(try BGConfigFile.read(at: url).specialChargePlan != nil)
     }
 
-    // MARK: - Bestätigung durch den Dienst
+    // MARK: - Was der Dienst meldet
 
-    @Test func normalOperationNeedsAFreshAndCleanStatus() {
+    private func released(_ decision: ControllerDecision, _ powerMode: PowerModeController = PowerModeController(
+        driver: .init(supportsPowerMode: { false }, apply: { _, _, _ in true })), files: Set<String> = []) -> Bool {
+        BGRelease.releasedAll(decision: decision, powerMode: powerMode, fileExists: { files.contains($0) })
+    }
+
+    @Test func theDaemonReportsReleasedOnlyAfterEveryWriteSucceeded() {
+        let rig = ControllerRig()
+        var config = BGConfig()
+        let battery = ControllerRig.battery(90)
+        #expect(!released(rig.step(config, battery)))
+        #expect(!rig.hardware.chargingEnabled)
+        // Pause ist kein ausgeschalteter Schutz.
+        var paused = config; paused.pauseUntil = Date().addingTimeInterval(600)
+        #expect(!released(rig.step(paused, battery)))
+        rig.step(config, battery)
+
+        config.enabled = false
+        rig.hardware.writesSucceed = false
+        #expect(!released(rig.step(config, battery)))
+        rig.hardware.writesSucceed = true
+        #expect(released(rig.step(config, battery)))
+        // Auch ohne erneutes Schreiben gilt der Stand weiter.
+        #expect(released(rig.step(config, battery)))
+    }
+
+    @Test func nothingToWriteStillCountsAsReleased() {
+        var off = BGConfig(); off.enabled = false
+        var unknown = ControllerRig.battery(50); unknown.percentAvailable = false
+        for mode in BGMode.allCases {
+            var config = off; config.mode = mode
+            #expect(released(ControllerRig().step(config, ControllerRig.battery(50))), "\(mode)")
+            #expect(released(ControllerRig().step(config, unknown)), "\(mode), Ladestand unbekannt")
+        }
+        #expect(released(ControllerRig(chargeControl: false, dischargeControl: false)
+            .step(off, ControllerRig.battery(50))))
+        // Probelauf: nichts wurde wirklich geprüft.
+        let dry = ControllerRig().controller.step(config: off, battery: ControllerRig.battery(50), dryRun: true,
+            desktop: .init(externalDisplayConnected: false, lidClosed: false, allowsAdapterDisconnect: true))
+        #expect(!released(dry))
+    }
+
+    @Test func aFailedSystemLimitRestoreIsNotReleased() {
+        let rig = ControllerRig(chargeControl: false, dischargeControl: false)
+        var config = BGConfig(); config.mode = .systemLimit
+        rig.step(config, ControllerRig.battery(50))
+        #expect(rig.limit.current != 100)
+        config.enabled = false
+        rig.limit.accepts = false
+        #expect(!released(rig.step(config, ControllerRig.battery(50))))
+        rig.limit.accepts = true
+        #expect(released(rig.step(config, ControllerRig.battery(50))))
+    }
+
+    @Test func openRecordsAreNeverReleased() {
+        var off = BGConfig(); off.enabled = false
+        let decision = ControllerRig().step(off, ControllerRig.battery(50))
+        for record in BGOpenRecord.allCases {
+            #expect(!released(decision, files: [record.path]), "\(record)")
+        }
+    }
+
+    /// Ohne gesicherten Vorwert bleibt nach einem gescheiterten Zurücksetzen keine Datei als Spur.
+    @Test func aFailedPowerModeResetIsRetriedAndNotReleased() {
+        final class Recorder: @unchecked Sendable { var succeeds = true; var writes = 0 }
+        let recorder = Recorder()
+        let powerMode = PowerModeController(driver: .init(supportsPowerMode: { false },
+            apply: { _, _, _ in recorder.writes += 1; return recorder.succeeds }))
+        var off = BGConfig(); off.enabled = false
+        let decision = ControllerRig().step(off, ControllerRig.battery(50))
+        var rules = BGConfig(); rules.lowPowerModeRule = .always
+        powerMode.reconcile(config: rules, dryRun: false, logger: { _ in })
+        #expect(!released(decision, powerMode))
+        recorder.succeeds = false
+        powerMode.reconcile(config: off, dryRun: false, logger: { _ in })
+        #expect(!released(decision, powerMode))
+        recorder.succeeds = true
+        let before = recorder.writes
+        powerMode.reconcile(config: off, dryRun: false, logger: { _ in })
+        #expect(recorder.writes == before + 2)
+        #expect(released(decision, powerMode))
+    }
+
+    @Test func recordPathsMatchTheirWritersAndTheUninstallScript() throws {
+        #expect(SystemChargeLimitController.defaultOwnershipPath == BGOpenRecord.systemLimit.path)
+        #expect(ClamshellSleepGuard.Driver.markerPath == BGOpenRecord.sleepDisabled.path)
+        let script = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("scripts/uninstall-daemon.sh"), encoding: .utf8)
+        for record in BGOpenRecord.allCases {
+            #expect(script.contains(record.rawValue), "\(record)")
+        }
+    }
+
+    // MARK: - Bestätigung in der App
+
+    @Test func onlyANewerReleasedStatusConfirms() {
         var status = BGStatus()
         status.state = .disabled
-        // Ein gerade laufender Durchlauf kann noch den alten Stand gelesen haben.
-        status.updatedAt = now.addingTimeInterval(1)
-        #expect(BGNormalOperation.progress(status, requestedAt: now) == .waiting)
         status.updatedAt = now.addingTimeInterval(20)
+        // Zustand und Zeitpunkt allein beweisen nichts.
+        #expect(BGNormalOperation.progress(status, requestedAt: now) == .waiting)
+        status.releasedAll = false
+        #expect(BGNormalOperation.progress(status, requestedAt: now) == .waiting)
+        status.releasedAll = true
         #expect(BGNormalOperation.progress(status, requestedAt: now) == .confirmed)
-        status.state = .onBattery
+        // Direktmodus und unbekannter Ladestand melden „nicht unterstützt“.
+        status.state = .unsupported
         #expect(BGNormalOperation.progress(status, requestedAt: now) == .confirmed)
-        for state in [BGChargeState.charging, .holding, .discharging, .unsupported] {
-            status.state = state
-            #expect(BGNormalOperation.progress(status, requestedAt: now) == .waiting, "\(state)")
+        for date in [now, now.addingTimeInterval(-20)] {
+            status.updatedAt = date
+            #expect(BGNormalOperation.progress(status, requestedAt: now) == .waiting)
         }
-        status.state = .disabled
-        status.message = "Batterieschutz deaktiviert · " + ControllerLogic.restoreFailedMessage
-        #expect(BGNormalOperation.progress(status, requestedAt: now)
-                == .failed(ControllerLogic.restoreFailedMessage))
+        status.updatedAt = now.addingTimeInterval(20)
+        status.releasedAll = false
+        for message in [ControllerLogic.restoreFailedMessage, BGNormalOperation.controlFailedMessage] {
+            status.message = "Batterieschutz deaktiviert · " + message
+            #expect(BGNormalOperation.progress(status, requestedAt: now) == .failed(message))
+        }
         status.message = nil
+        status.releasedAll = true
         status.managedPolicy = BGManagedPolicy(protectionEnabled: true)
         guard case .failed = BGNormalOperation.progress(status, requestedAt: now) else {
             Issue.record("Eine IT-Vorgabe „Schutz an“ darf nie als Erfolg gelten.")
@@ -225,27 +327,127 @@ struct NormalOperationTests {
         }
     }
 
-    @Test func removalWaitsForTheServiceToConfirm() async {
+    private func newStatus(released: Bool) -> BGStatus {
+        var status = BGStatus()
+        status.releasedAll = released
+        status.updatedAt = Date().addingTimeInterval(10)
+        return status
+    }
+
+    /// Ein Dienst, der nichts bestätigt.
+    private func unconfirmed(policy: BGManagedPolicy? = nil, switchedOff: Bool = false,
+                             files: Set<String> = []) async -> String? {
+        await ServiceManager.confirmNormalOperation(switchedOff: switchedOff, apply: { nil },
+            status: { var status = BGStatus(); status.managedPolicy = policy; return status },
+            fileExists: { files.contains($0) }, timeout: .milliseconds(20), interval: .milliseconds(1))
+    }
+
+    @Test func confirmationWaitsForReleasedAll() async {
         var reads = 0
         let confirmed = await ServiceManager.confirmNormalOperation(apply: { nil }, status: {
             reads += 1
-            var status = BGStatus()
-            status.state = reads < 3 ? .holding : .disabled
-            status.updatedAt = Date().addingTimeInterval(10)
-            return status
+            return newStatus(released: reads >= 3)
         }, timeout: .seconds(5), interval: .milliseconds(1))
         #expect(confirmed == nil)
         #expect(reads == 3)
 
-        let rejected = await ServiceManager.confirmNormalOperation(apply: { "gesperrt" }, status: {
-            Issue.record("Ohne gespeicherte Änderung wird nicht gewartet.")
-            return BGStatus()
-        })
-        #expect(rejected == "gesperrt")
+        let rejected = await ServiceManager.confirmNormalOperation(apply: { "gesperrt" },
+            status: { newStatus(released: true) }, fileExists: { _ in false })
+        #expect(rejected?.hasPrefix("gesperrt\n") == true)
+    }
 
-        let silent = await ServiceManager.confirmNormalOperation(apply: { nil }, status: { BGStatus() },
-            timeout: .milliseconds(20), interval: .milliseconds(1))
-        #expect(silent != nil)
+    @Test func refusalsNameWhatIsOpenAndTheNextStep() async {
+        let plain = await unconfirmed()
+        #expect(plain == "Der Dienst hat den Normalbetrieb nicht bestätigt.\nStarte den Mac neu und versuche es dann erneut.")
+
+        let open = await unconfirmed(files: [BGOpenRecord.systemLimit.path, BGOpenRecord.powerMode.path])
+        #expect(open?.contains("Noch offen: macOS-Ladelimit, Energiemodus.") == true)
+
+        for policy in [BGManagedPolicy(lockSettings: true), BGManagedPolicy(protectionEnabled: true)] {
+            let managed = await unconfirmed(policy: policy)
+            #expect(managed?.hasSuffix("Deine IT muss die Vorgabe im Konfigurationsprofil aufheben.") == true)
+        }
+        let off = await unconfirmed(switchedOff: true)
+        #expect(off?.contains("Anmeldeobjekte") == true)
+
+        let outdated = await ServiceManager.confirmNormalOperation(daemonOutdated: true, apply: {
+            Issue.record("Ein alter Dienst kann nichts bestätigen.")
+            return nil
+        }, status: { BGStatus() }, fileExists: { $0 == BGOpenRecord.sleepDisabled.path })
+        #expect(outdated == "Der Hintergrunddienst ist veraltet.\nNoch offen: Schlafsperre.\nStarte den Mac neu und versuche es dann erneut.")
+    }
+
+    @Test func theButtonIsBusyUntilTheDaemonAnswered() async {
+        let services = ServiceManager()
+        await services.performNormalOperation {
+            #expect(services.normalOperation == .running)
+            return nil
+        }
+        #expect(services.normalOperation == .confirmed)
+        await services.performNormalOperation { "kaputt" }
+        #expect(services.normalOperation == .failed("kaputt"))
+        services.normalOperation = .running
+        await services.performNormalOperation {
+            Issue.record("Solange eine Aktion läuft, startet keine zweite.")
+            return nil
+        }
+        #expect(services.normalOperation == .running)
+    }
+
+    // MARK: - Dienst entfernen
+
+    private func remove(enabled: Bool, failure: String? = nil, files: Set<String> = [])
+        async -> (refusal: String?, restores: Int, unregisters: Int) {
+        var restores = 0, unregisters = 0
+        let refusal = await ServiceManager.removeService(daemonEnabled: enabled,
+            restore: { restores += 1; return failure },
+            fileExists: { files.contains($0) }, unregister: { unregisters += 1 })
+        return (refusal, restores, unregisters)
+    }
+
+    @Test func anEnabledServiceIsOnlyRemovedAfterAConfirmedRestore() async {
+        let failed = await remove(enabled: true, failure: "Wiederherstellung fehlgeschlagen")
+        #expect(failed.refusal == "Wiederherstellung fehlgeschlagen")
+        #expect(failed.restores == 1 && failed.unregisters == 0)
+
+        let left = await remove(enabled: true, files: [BGOpenRecord.powerMode.path])
+        #expect(left.refusal?.contains("Noch offen: Energiemodus.") == true)
+        #expect(left.unregisters == 0)
+
+        let clean = await remove(enabled: true)
+        #expect(clean.refusal == nil && clean.restores == 1 && clean.unregisters == 1)
+    }
+
+    @Test func aSwitchedOffServiceIsOnlyRemovedWithoutOpenRecords() async {
+        for record in BGOpenRecord.allCases {
+            let open = await remove(enabled: false, files: [record.path])
+            #expect(open.refusal?.contains("Anmeldeobjekte") == true, "\(record)")
+            #expect(open.refusal?.contains(record.title) == true, "\(record)")
+            #expect(open.restores == 0 && open.unregisters == 0, "\(record)")
+        }
+        let clean = await remove(enabled: false)
+        #expect(clean.refusal == nil && clean.restores == 0 && clean.unregisters == 1)
+    }
+
+    /// Ein Skript-Dienst darf nicht an der Merkdatei-Prüfung des gebündelten Wegs hängen bleiben.
+    @Test func aScriptDaemonIsRemovedByTheScript() {
+        #expect(ServiceManager.removesViaScript(bundled: nil, legacyInstalled: false))
+        #expect(ServiceManager.removesViaScript(bundled: .notRegistered, legacyInstalled: false))
+        for status in [SMAppService.Status.notFound, .requiresApproval] {
+            #expect(ServiceManager.removesViaScript(bundled: status, legacyInstalled: true), "\(status.rawValue)")
+            #expect(!ServiceManager.removesViaScript(bundled: status, legacyInstalled: false), "\(status.rawValue)")
+        }
+        #expect(!ServiceManager.removesViaScript(bundled: .enabled, legacyInstalled: true))
+    }
+
+    @Test func everyRegisteredServiceCanBeRemoved() {
+        for status in [SMAppService.Status.enabled, .requiresApproval] {
+            #expect(ServiceManager.isRegistered(bundled: status, legacyInstalled: false), "\(status.rawValue)")
+        }
+        for status in [SMAppService.Status.notRegistered, .notFound, nil] {
+            #expect(!ServiceManager.isRegistered(bundled: status, legacyInstalled: false))
+            #expect(ServiceManager.isRegistered(bundled: status, legacyInstalled: true))
+        }
     }
 
     // MARK: - Andere Ladeprogramme

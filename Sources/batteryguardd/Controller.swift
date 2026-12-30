@@ -20,6 +20,8 @@ public struct ControllerDecision: Sendable, Equatable {
     public var temperatureReserveReached: Bool = false
     /// Tatsächlich angestrebter Ladestand im macOS-Limit-Modus (beim Halten unter der Mindeststufe das Profilziel).
     public var effectiveTargetPercent: Int? = nil
+    /// Nur vom Regeltakt gesetzt: Schutz aus und Laden, Netzteil und macOS-Limit nachweislich zurückgegeben.
+    public var released: Bool = false
 
     public init(
         state: BGChargeState,
@@ -617,8 +619,10 @@ public final class BatteryController: @unchecked Sendable {
         )
 
         var controlFailed = false
+        var limitRestoreFailed = false
         if config.mode != .systemLimit || decision.releasesSystemLimit,
            !systemLimit.restoreOriginal(dryRun: dryRun, logger: logger) {
+            limitRestoreFailed = true
             decision.message = [decision.message, ControllerLogic.restoreFailedMessage]
                 .compactMap { $0 }.joined(separator: " · ")
         }
@@ -697,13 +701,19 @@ public final class BatteryController: @unchecked Sendable {
             var failed = ControllerDecision(state: .unsupported,
                 chargingEnabled: lastAppliedCharging ?? true,
                 adapterConnected: lastAppliedAdapter ?? true,
-                message: "SMC-Steuerung fehlgeschlagen – Ladezustand konnte nicht angewendet werden")
+                message: BGNormalOperation.controlFailedMessage)
             failed.releasesSystemLimit = decision.releasesSystemLimit
             return failed
         }
         previousDecision = decision
         resumeCharging = nil
-        return decision
+        // Nur auf der Kopie: Die nächste Entscheidung soll diesen Nachweis nicht erben.
+        var result = decision
+        result.released = !dryRun && !config.enabled && !limitRestoreFailed
+            && decision.chargingEnabled && decision.adapterConnected
+            && (!hardware.hasChargeControl || lastAppliedCharging == true)
+            && (!hardware.hasDischargeControl || lastAppliedAdapter == true)
+        return result
     }
 
     /// Vor dem Schlaf: Freigabe oder, falls gewünscht, Laden angehalten lassen.

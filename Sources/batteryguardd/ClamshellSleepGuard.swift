@@ -12,7 +12,7 @@ final class ClamshellSleepGuard {
         var markerExists: () -> Bool
         var setMarker: (Bool) -> Void
 
-        static let markerPath = BGPaths.directory + "/sleep-disabled.marker"
+        static let markerPath = BGOpenRecord.sleepDisabled.path
 
         static var system: Driver {
             Driver(setSleepDisabled: { disabled in

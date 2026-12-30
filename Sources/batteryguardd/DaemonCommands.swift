@@ -1,4 +1,5 @@
 import Foundation
+import BatteryGuardShared
 
 /// Kommandozeile des Dienstes.
 enum BGDaemonArguments {
@@ -19,6 +20,15 @@ enum BGDaemonArguments {
             }
         }
         return nil
+    }
+}
+
+/// Grundlage für `BGStatus.releasedAll`: Schalter und macOS-Limit zurückgegeben (`decision.released`),
+/// Energiemodi zurückgesetzt und keine Merkdatei mehr offen. Wie bei `--restore` zählt die MagSafe-LED nicht.
+enum BGRelease {
+    static func releasedAll(decision: ControllerDecision, powerMode: PowerModeController,
+                            fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> Bool {
+        decision.released && powerMode.isReleased && BGOpenRecord.open(fileExists: fileExists).isEmpty
     }
 }
 

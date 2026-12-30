@@ -14,8 +14,6 @@ struct PreferencesView: View {
     @Environment(\.openWindow) private var openWindow
     @State private var confirmUninstall = false
     @State private var confirmNormalOperation = false
-    @State private var normalOperationMessage: String?
-    @State private var normalOperationFailed = false
     @State private var conflictingTools: [String] = []
     @State private var diagnosticsError: String?
     @Environment(\.scenePhase) private var scenePhase
@@ -79,12 +77,16 @@ struct PreferencesView: View {
         return (low.appliesOnBattery && high.appliesOnBattery) || (low.appliesOnAdapter && high.appliesOnAdapter)
     }
 
-    private func restoreNormalOperation() {
-        let failure = configStore.restoreNormalOperation(policy: statusStore.status.managedPolicy)
-        normalOperationFailed = failure != nil
-        normalOperationMessage = failure
-            ?? L("Schutz aus, alle Zeitpläne deaktiviert. Der Dienst übernimmt das innerhalb einer halben Minute.")
+    /// Für den Knopf und das Entfernen: speichern und auf die Bestätigung des Dienstes warten.
+    private func confirmNormalOperationByDaemon() async -> String? {
+        await ServiceManager.confirmNormalOperation(
+            daemonOutdated: statusStore.daemonNeedsUpdate,
+            switchedOff: ServiceManager.bundledDaemon?.status == .requiresApproval,
+            apply: { configStore.restoreNormalOperation(policy: statusStore.status.managedPolicy) },
+            status: { statusStore.refreshStatus(); return statusStore.status })
     }
+
+    private var isRestoringNormalOperation: Bool { services.normalOperation == .running }
 
     var body: some View {
         Form {
@@ -135,9 +137,11 @@ struct PreferencesView: View {
 
             Section {
                 Button("Alles auf Normalbetrieb …") { confirmNormalOperation = true }
-                    .disabled(statusStore.daemonNeedsUpdate)
+                    .disabled(statusStore.daemonNeedsUpdate || services.isBusy || isRestoringNormalOperation)
                     .confirmationDialog("Alles auf Normalbetrieb?", isPresented: $confirmNormalOperation, titleVisibility: .visible) {
-                        Button("Alles auf Normalbetrieb", role: .destructive) { restoreNormalOperation() }
+                        Button("Alles auf Normalbetrieb", role: .destructive) {
+                            Task { await services.performNormalOperation { await confirmNormalOperationByDaemon() } }
+                        }
                         Button("Abbrechen", role: .cancel) {}
                     } message: {
                         Text("Schaltet den Schutz aus, hebt Sonderaktionen und Energiesparregeln auf und deaktiviert alle Zeitpläne. macOS lädt dann wie ohne B-Guard; dein eigenes Ladelimit wird wiederhergestellt.")
@@ -145,9 +149,19 @@ struct PreferencesView: View {
                 if statusStore.daemonNeedsUpdate {
                     Text("Bitte zuerst den Hintergrunddienst aktualisieren.").font(.caption).foregroundStyle(.secondary)
                 }
-                if let normalOperationMessage {
-                    Text(normalOperationMessage).font(.caption)
-                        .foregroundStyle(normalOperationFailed ? Color.orange : Color.secondary)
+                switch services.normalOperation {
+                case .running:
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text("Wird übernommen …").font(.caption).foregroundStyle(.secondary)
+                    }
+                case .confirmed:
+                    Text("Normalbetrieb bestätigt: Schutz aus, alle Zeitpläne deaktiviert.")
+                        .font(.caption).foregroundStyle(.secondary)
+                case .failed(let reason):
+                    Text(reason).font(.caption).foregroundStyle(.orange)
+                case nil:
+                    EmptyView()
                 }
             } header: { Text("Normalbetrieb") }
 
@@ -465,7 +479,11 @@ struct PreferencesView: View {
                 }
                 HStack {
                     Button(L(statusStore.isDaemonActive ? "Dienst aktualisieren" : "Dienst installieren")) { services.install() }
-                    if statusStore.isDaemonActive { Button("Dienst entfernen…", role: .destructive) { confirmUninstall = true } }
+                    // Auch ein nicht laufender, aber angemeldeter Dienst muss sich entfernen lassen.
+                    if statusStore.isDaemonActive || ServiceManager.isDaemonRegistered {
+                        Button("Dienst entfernen…", role: .destructive) { confirmUninstall = true }
+                            .disabled(isRestoringNormalOperation)
+                    }
                     if services.isBusy { ProgressView().controlSize(.small) }
                 }.disabled(services.isBusy)
                 Text("Der Hintergrunddienst benötigt Administratorrechte. Im macOS-Modus überwacht er den Akku, ohne ein eigenes Ladelimit anzuwenden.")
@@ -505,18 +523,17 @@ struct PreferencesView: View {
         .formStyle(.grouped)
         .detectingConflictingTools($conflictingTools)
         // Wer den Schutz wieder einschaltet, soll keine veraltete Bestätigung lesen.
-        .onChange(of: configStore.config.enabled) { _, enabled in if enabled { normalOperationMessage = nil } }
+        .onChange(of: configStore.config.enabled) { _, enabled in
+            if enabled && !isRestoringNormalOperation { services.normalOperation = nil }
+        }
         .task { await refreshNotificationPermission() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await refreshNotificationPermission() } }
         }
         .confirmationDialog("Hintergrunddienst entfernen?", isPresented: $confirmUninstall, titleVisibility: .visible) {
             Button("Dienst entfernen", role: .destructive) {
-                services.uninstall {
-                    if statusStore.daemonNeedsUpdate { return L("Bitte zuerst den Hintergrunddienst aktualisieren.") }
-                    return await ServiceManager.confirmNormalOperation(
-                        apply: { configStore.restoreNormalOperation(policy: statusStore.status.managedPolicy) },
-                        status: { statusStore.refreshStatus(); return statusStore.status })
+                services.uninstall(policy: statusStore.status.managedPolicy) {
+                    await confirmNormalOperationByDaemon()
                 }
             }
             Button("Abbrechen", role: .cancel) {}

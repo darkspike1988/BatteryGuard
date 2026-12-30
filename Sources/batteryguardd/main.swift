@@ -261,6 +261,9 @@ final class DaemonRunner: @unchecked Sendable {
             status.message = [status.message, wakeError].compactMap { $0 }.joined(separator: " · ")
         }
 
+        // Erst hier: Energiemodi und Schlafsperre sind oben in diesem Durchlauf abgeglichen.
+        status.releasedAll = BGRelease.releasedAll(decision: decision, powerMode: powerMode)
+
         writeStatus(status)
         return status
     }

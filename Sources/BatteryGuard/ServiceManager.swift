@@ -9,6 +9,13 @@ final class ServiceManager {
     var isBusy = false
     var message: String?
     var isError = false
+    /// Stand von „Alles auf Normalbetrieb“; hier, damit er einen Seitenwechsel übersteht.
+    var normalOperation: NormalOperationState?
+
+    enum NormalOperationState: Equatable {
+        case running, confirmed
+        case failed(String)
+    }
 
     /// Developer-ID-Builds enthalten die Dienst-Plist im Bundle. Dann registriert macOS den
     /// Dienst über SMAppService (macOS 13+): launchd startet ihn aus dem signierten Bundle
@@ -33,6 +40,23 @@ final class ServiceManager {
         return FileManager.default.fileExists(atPath: BGPaths.daemonBinary)
     }
 
+    /// Angemeldet, auch wenn der Dienst nicht läuft oder die Freigabe fehlt: Dann muss er sich
+    /// trotzdem entfernen lassen.
+    static func isRegistered(bundled: SMAppService.Status?, legacyInstalled: Bool) -> Bool {
+        legacyInstalled || bundled == .enabled || bundled == .requiresApproval
+    }
+
+    static var isDaemonRegistered: Bool {
+        isRegistered(bundled: bundledDaemon?.status, legacyInstalled: legacyDaemonInstalled)
+    }
+
+    /// Ohne gebündelte Anmeldung und bei einem Skript-Dienst, den macOS nicht als gebündelten führt,
+    /// entfernt das Skript; es stellt selbst alles zurück.
+    static func removesViaScript(bundled: SMAppService.Status?, legacyInstalled: Bool) -> Bool {
+        guard let bundled else { return true }
+        return bundled == .notRegistered || (legacyInstalled && bundled != .enabled)
+    }
+
     func install() {
         guard let service = Self.bundledDaemon else { runScript(named: "install-daemon"); return }
         if Self.legacyDaemonInstalled {
@@ -47,8 +71,9 @@ final class ServiceManager {
 
     /// `restore` führt „Alles auf Normalbetrieb“ aus und wartet auf den Dienst (nil bei Erfolg).
     /// Nur dieser Weg braucht das: Das Deinstallationsskript stellt selbst alles zurück.
-    func uninstall(restore: @escaping @MainActor () async -> String?) {
-        guard let service = Self.bundledDaemon, service.status != .notRegistered else {
+    func uninstall(policy: BGManagedPolicy? = nil, restore: @escaping @MainActor () async -> String?) {
+        guard let service = Self.bundledDaemon,
+              !Self.removesViaScript(bundled: service.status, legacyInstalled: Self.legacyDaemonInstalled) else {
             runScript(named: "uninstall-daemon")
             return
         }
@@ -57,42 +82,90 @@ final class ServiceManager {
         message = nil
         Task {
             // Der SIGTERM-Failsafe setzt nur die SMC-Schalter zurück, nicht macOS-Limit und Energiemodi.
-            // Ohne Freigabe läuft der Dienst nicht und kann nichts bestätigen.
-            if service.status == .enabled, let failure = await restore() {
+            let refusal = await Self.removeService(daemonEnabled: service.status == .enabled, policy: policy,
+                                                   restore: restore) {
+                service.unregister { [weak self] error in
+                    let failure = error?.localizedDescription
+                    Task { @MainActor in
+                        self?.isBusy = false
+                        self?.isError = failure != nil
+                        self?.message = failure.map { L("Vorgang nicht abgeschlossen. %@", $0) }
+                            ?? L("Dienst entfernt. macOS übernimmt das Laden.")
+                    }
+                }
+            }
+            if let refusal {
                 isBusy = false
                 isError = true
-                message = L("Dienst nicht entfernt. %@", failure)
-                return
-            }
-            service.unregister { [weak self] error in
-                let failure = error?.localizedDescription
-                Task { @MainActor in
-                    self?.isBusy = false
-                    self?.isError = failure != nil
-                    self?.message = failure.map { L("Vorgang nicht abgeschlossen. %@", $0) }
-                        ?? L("Dienst entfernt. macOS übernimmt das Laden.")
-                }
+                message = L("Dienst nicht entfernt. %@", refusal)
             }
         }
     }
 
+    /// Meldet den gebündelten Dienst nur ab, wenn nichts von B-Guard zurückbleibt. Liefert nil, wenn
+    /// `unregister` aufgerufen wurde, sonst den Grund. Ohne Freigabe läuft der Dienst nicht und kann
+    /// nichts zurückgeben; dann entscheiden allein die Merkdateien.
+    static func removeService(daemonEnabled: Bool, policy: BGManagedPolicy? = nil,
+                              restore: @MainActor () async -> String?,
+                              fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
+                              unregister: () -> Void) async -> String? {
+        if daemonEnabled, let failure = await restore() { return failure }
+        // Auch nach einer Bestätigung: nie abmelden, solange eine Rücknahme offen ist.
+        if !BGOpenRecord.open(fileExists: fileExists).isEmpty {
+            return refusal(daemonEnabled ? nil : L("Der Hintergrunddienst ist ausgeschaltet."),
+                           policy: policy, switchedOff: !daemonEnabled, fileExists: fileExists)
+        }
+        unregister()
+        return nil
+    }
+
+    func performNormalOperation(_ run: () async -> String?) async {
+        guard normalOperation != .running else { return }
+        normalOperation = .running
+        let failure = await run()
+        normalOperation = failure.map { .failed($0) } ?? .confirmed
+    }
+
     /// Wendet „Alles auf Normalbetrieb“ an und wartet, bis der Dienst es bestätigt. nil bei Erfolg.
-    static func confirmNormalOperation(apply: () -> String?, status: () -> BGStatus,
+    static func confirmNormalOperation(daemonOutdated: Bool = false, switchedOff: Bool = false,
+                                       apply: () -> String?, status: () -> BGStatus,
+                                       fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
                                        timeout: Duration = .seconds(60),
                                        interval: Duration = .seconds(1)) async -> String? {
-        if let failure = apply() { return failure }
+        func failed(_ reason: String) -> String {
+            refusal(reason, policy: status().managedPolicy, switchedOff: switchedOff, fileExists: fileExists)
+        }
+        // Ein alter Dienst meldet nie, ob alles zurückgegeben ist.
+        if daemonOutdated { return failed(L("Der Hintergrunddienst ist veraltet.")) }
+        if let failure = apply() { return failed(failure) }
         let requestedAt = Date()
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timeout)
         while true {
             switch BGNormalOperation.progress(status(), requestedAt: requestedAt) {
             case .confirmed: return nil
-            case .failed(let reason): return reason
+            case .failed(let reason): return failed(reason)
             case .waiting: break
             }
             guard clock.now < deadline, (try? await Task.sleep(for: interval)) != nil else { break }
         }
-        return L("Der Dienst hat den Normalbetrieb nicht bestätigt.")
+        return failed(L("Der Dienst hat den Normalbetrieb nicht bestätigt."))
+    }
+
+    /// Grund, was noch offen ist und was als Nächstes zu tun ist.
+    private static func refusal(_ reason: String?, policy: BGManagedPolicy?, switchedOff: Bool,
+                                fileExists: (String) -> Bool) -> String {
+        let open = BGOpenRecord.open(fileExists: fileExists).map(\.title).joined(separator: ", ")
+        let step: String
+        if switchedOff {
+            step = L("Schalte den Hintergrunddienst unter Systemeinstellungen → Allgemein → Anmeldeobjekte wieder ein und versuche es dann erneut.")
+        } else if policy?.lockSettings == true || policy?.protectionEnabled == true {
+            step = L("Deine IT muss die Vorgabe im Konfigurationsprofil aufheben.")
+        } else {
+            step = L("Starte den Mac neu und versuche es dann erneut.")
+        }
+        return [reason, open.isEmpty ? nil : L("Noch offen: %@.", open), step]
+            .compactMap { $0 }.joined(separator: "\n")
     }
 
     private func register(_ service: SMAppService) {

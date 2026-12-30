@@ -1308,7 +1308,15 @@
 "Alles auf Normalbetrieb" = "Return everything to normal";
 "Alles auf Normalbetrieb?" = "Return everything to normal?";
 "Schaltet den Schutz aus, hebt Sonderaktionen und Energiesparregeln auf und deaktiviert alle Zeitpläne. macOS lädt dann wie ohne B-Guard; dein eigenes Ladelimit wird wiederhergestellt." = "Turns protection off, cancels special actions and energy mode rules and disables all schedules. macOS then charges as it would without B-Guard; your own charge limit is restored.";
-"Schutz aus, alle Zeitpläne deaktiviert. Der Dienst übernimmt das innerhalb einer halben Minute." = "Protection is off and all schedules are disabled. The service applies this within half a minute.";
+"Wird übernommen …" = "Applying …";
+"Normalbetrieb bestätigt: Schutz aus, alle Zeitpläne deaktiviert." = "Normal operation confirmed: protection off, all schedules disabled.";
+"Schlafsperre" = "Sleep block";
+"Noch offen: %@." = "Still open: %@.";
+"Deine IT muss die Vorgabe im Konfigurationsprofil aufheben." = "Your IT department has to lift the setting in the configuration profile.";
+"Starte den Mac neu und versuche es dann erneut." = "Restart the Mac, then try again.";
+"Schalte den Hintergrunddienst unter Systemeinstellungen → Allgemein → Anmeldeobjekte wieder ein und versuche es dann erneut." = "Switch the background service on again under System Settings → General → Login Items, then try again.";
+"Der Hintergrunddienst ist veraltet." = "The background service is out of date.";
+"Der Hintergrunddienst ist ausgeschaltet." = "The background service is switched off.";
 "Bitte zuerst den Hintergrunddienst aktualisieren." = "Please update the background service first.";
 "%@ steuert ebenfalls das Laden. Bitte nur eines davon verwenden." = "%@ also controls charging. Please use only one of them.";
 "Deine IT schreibt vor, dass der Schutz an bleibt. B-Guard steuert das Laden weiter." = "Your IT requires protection to stay on. B-Guard keeps controlling charging.";
