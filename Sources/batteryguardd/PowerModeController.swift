@@ -140,6 +140,8 @@ final class PowerModeController {
                     lastApplied = nil
                 } else {
                     // Gemerkt bleiben: Der nächste Durchlauf versucht es erneut, und nichts gilt als zurückgegeben.
+                    // Leer statt alter Zielwert: Teilweise ist schon zurückgesetzt, dieselbe Regel muss neu schreiben.
+                    lastApplied = [:]
                     logger("Energiemodus konnte nicht zurückgesetzt werden.")
                 }
             }

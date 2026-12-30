@@ -321,6 +321,53 @@ struct NormalOperationTests {
         #expect(released(decision, powerMode))
     }
 
+    /// Nach halb gescheitertem Zurücksetzen muss dieselbe Regel wieder geschrieben werden.
+    @Test(arguments: [false, true])
+    func theSameRuleIsAppliedAgainAfterAPartlyFailedReset(saved: Bool) {
+        final class Recorder: @unchecked Sendable {
+            var adapterFails = false
+            var levels: [PowerModeController.Source: PowerModeController.Level] = [:]
+        }
+        let recorder = Recorder()
+        let powerMode = PowerModeController(driver: .init(supportsPowerMode: { false }, apply: { source, level, _ in
+            if source == .adapter && recorder.adapterFails { return false }
+            recorder.levels[source] = level
+            return true
+        }, loadSaved: { saved ? [.battery: .automatic, .adapter: .automatic] : nil }))
+        var rules = BGConfig(); rules.lowPowerModeRule = .always
+        powerMode.reconcile(config: rules, dryRun: false, logger: { _ in })
+        recorder.adapterFails = true
+        powerMode.reconcile(config: BGConfig(), dryRun: false, logger: { _ in })
+        #expect(recorder.levels == [.battery: .automatic, .adapter: .low])
+        #expect(!powerMode.isReleased)
+        recorder.adapterFails = false
+        powerMode.reconcile(config: rules, dryRun: false, logger: { _ in })
+        #expect(recorder.levels == [.battery: .low, .adapter: .low])
+    }
+
+    /// Scheitert anfangs eine Abfrage, fehlt dieser Schalter beim ersten Schreiben.
+    @Test func switchesKnownOnlyLaterAreAllWrittenOnTheNextTick() {
+        let fake = FakeSMC(["CH0B": [0], "CH0C": [0]])
+        fake.failing = ["CH0C"]
+        let controller = BatteryController(smc: SMCClient(transport: fake.transport),
+            systemLimit: SystemChargeLimitController(
+                driver: .init(availableLimits: { nil }, currentLimit: { nil }, setLimit: { _ in false }),
+                ownershipPath: "/nonexistent/system-limit-original.json"))
+        func step() {
+            _ = controller.step(config: BGConfig(), battery: ControllerRig.battery(90), dryRun: false,
+                desktop: .init(externalDisplayConnected: false, lidClosed: false, allowsAdapterDisconnect: true))
+        }
+        step()
+        #expect(fake.registers["CH0B"] == [2] && fake.registers["CH0C"] == [0])
+        fake.failing = []
+        step()
+        #expect(fake.registers["CH0C"] == [2])
+        // Danach wieder kein Schreiben ohne Änderung.
+        let writes = fake.writes
+        step()
+        #expect(fake.writes == writes)
+    }
+
     @Test func recordPathsMatchTheirWritersAndTheUninstallScript() throws {
         #expect(SystemChargeLimitController.defaultOwnershipPath == BGOpenRecord.systemLimit.path)
         #expect(ClamshellSleepGuard.Driver.markerPath == BGOpenRecord.sleepDisabled.path)
