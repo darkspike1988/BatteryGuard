@@ -17,6 +17,7 @@ public enum BGChargingAction: String, Codable, CaseIterable, Sendable {
     case powerMode = "power-mode"
     case clearScheduleHistory = "clear-schedule-history"
     case magsafeLED = "magsafe-led"
+    case normalOperation = "normal-operation"
 }
 
 public enum BGChargingActionError: Error, LocalizedError, Equatable, Sendable {
@@ -106,7 +107,7 @@ public struct BGChargingActionRequest: Codable, Equatable, Sendable {
         case .protection: return ["action", "enabled"]
         case .pause, .stayAwakeUntilLimit: return ["action", "minutes"]
         case .travel: return ["action", "readyAt"]
-        case .cancelStayAwake, .resume, .fullCharge, .cancelFullCharge, .cancelTravel, .cancelSpecial, .clearScheduleHistory: return ["action"]
+        case .cancelStayAwake, .resume, .fullCharge, .cancelFullCharge, .cancelTravel, .cancelSpecial, .clearScheduleHistory, .normalOperation: return ["action"]
         case .topUp: return ["action", "minutes", "targetPercent"]
         case .dischargeTo, .holdCharge: return ["action", "targetPercent", "minutes"]
         case .powerMode: return ["action", "lowPowerMode", "highPowerMode"]
@@ -151,7 +152,7 @@ public struct BGChargingActionRequest: Codable, Equatable, Sendable {
             guard let readyAt, readyAt.timeIntervalSince1970.isFinite else {
                 throw BGChargingActionError.invalidRequest("Ein gültiger Reisezeitpunkt ist erforderlich.")
             }
-        case .cancelStayAwake, .resume, .fullCharge, .cancelFullCharge, .cancelTravel, .cancelSpecial, .clearScheduleHistory: break
+        case .cancelStayAwake, .resume, .fullCharge, .cancelFullCharge, .cancelTravel, .cancelSpecial, .clearScheduleHistory, .normalOperation: break
         case .magsafeLED:
             guard magsafeLED != nil else { throw BGChargingActionError.invalidRequest("LED-Modus fehlt.") }
         case .powerMode:
@@ -205,7 +206,7 @@ public struct BGChargingActionRequest: Codable, Equatable, Sendable {
             throw BGChargingActionError.invalidRequest("Der Reisezeitpunkt muss in der Zukunft und innerhalb von 30 Tagen liegen.")
         }
         var next = config
-        if ![.upsertSchedule, .deleteSchedule, .stayAwakeUntilLimit, .cancelStayAwake, .powerMode, .clearScheduleHistory, .magsafeLED].contains(action) {
+        if ![.upsertSchedule, .deleteSchedule, .stayAwakeUntilLimit, .cancelStayAwake, .powerMode, .clearScheduleHistory, .magsafeLED, .normalOperation].contains(action) {
             // Nur echte Eingriffe übersteuern Zeitpläne und Monitorprofil für zwei Stunden.
             // Abbrechen und Fortsetzen kehren zum Normalbetrieb zurück.
             if !Self.returnsToNormal.contains(action) {
@@ -324,6 +325,8 @@ public struct BGChargingActionRequest: Codable, Equatable, Sendable {
             next.scheduleHistory = []
         case .magsafeLED:
             if let magsafeLED { next.magsafeLedMode = magsafeLED }
+        case .normalOperation:
+            next = next.restoredToNormal()
         case .powerMode:
             // Energiemodi sind unabhängig von der Ladesteuerung; sie setzen keinen manuellen Vorrang.
             if let lowPowerMode { next.lowPowerModeRule = lowPowerMode }

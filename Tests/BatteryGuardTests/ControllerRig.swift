@@ -11,6 +11,8 @@ final class FakeChargeHardware: ChargeHardware {
     var writesSucceed = true
     var hasMagSafeLED = false
     var ledWritesSucceed = true
+    /// false: AppleSMC nicht erreichbar oder eine Schalterabfrage gescheitert.
+    var switchesKnown = true
 
     init(chargeControl: Bool = true, dischargeControl: Bool = true) {
         hasChargeControl = chargeControl

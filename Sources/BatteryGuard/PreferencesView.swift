@@ -13,6 +13,8 @@ struct PreferencesView: View {
     @Bindable private var presence = AppPresence.shared
     @Environment(\.openWindow) private var openWindow
     @State private var confirmUninstall = false
+    @State private var confirmNormalOperation = false
+    @State private var conflictingTools: [String] = []
     @State private var diagnosticsError: String?
     @Environment(\.scenePhase) private var scenePhase
     @State private var notificationAuthorization: UNAuthorizationStatus?
@@ -75,10 +77,24 @@ struct PreferencesView: View {
         return (low.appliesOnBattery && high.appliesOnBattery) || (low.appliesOnAdapter && high.appliesOnAdapter)
     }
 
+    /// Für den Knopf und das Entfernen: speichern und auf die Bestätigung des Dienstes warten.
+    private func confirmNormalOperationByDaemon() async -> String? {
+        await ServiceManager.confirmNormalOperation(
+            daemonOutdated: statusStore.daemonNeedsUpdate,
+            switchedOff: ServiceManager.bundledDaemon?.status == .requiresApproval,
+            apply: { configStore.restoreNormalOperation(policy: statusStore.status.managedPolicy) },
+            status: { statusStore.refreshStatus(); return statusStore.status })
+    }
+
+    private var isRestoringNormalOperation: Bool { services.normalOperation == .running }
+
     var body: some View {
         Form {
             if let policy = statusStore.status.managedPolicy {
                 Section { ManagedPolicyBanner(policy: policy) }
+            }
+            if !conflictingTools.isEmpty {
+                Section { ConflictingToolsBanner(tools: conflictingTools) }
             }
             Section {
                 Picker("Ladesteuerung", selection: $configStore.config.mode) {
@@ -118,6 +134,36 @@ struct PreferencesView: View {
                 }
             } header: { Text("Ladebereich") }
             .disabled(isManagedLocked)
+
+            Section {
+                Button("Alles auf Normalbetrieb …") { confirmNormalOperation = true }
+                    .disabled(statusStore.daemonNeedsUpdate || services.isBusy || isRestoringNormalOperation)
+                    .confirmationDialog("Alles auf Normalbetrieb?", isPresented: $confirmNormalOperation, titleVisibility: .visible) {
+                        Button("Alles auf Normalbetrieb", role: .destructive) {
+                            Task { await services.performNormalOperation { await confirmNormalOperationByDaemon() } }
+                        }
+                        Button("Abbrechen", role: .cancel) {}
+                    } message: {
+                        Text("Schaltet den Schutz aus, hebt Sonderaktionen und Energiesparregeln auf und deaktiviert alle Zeitpläne. macOS lädt dann wie ohne B-Guard; dein eigenes Ladelimit wird wiederhergestellt.")
+                    }
+                if statusStore.daemonNeedsUpdate {
+                    Text("Bitte zuerst den Hintergrunddienst aktualisieren.").font(.caption).foregroundStyle(.secondary)
+                }
+                switch services.normalOperation {
+                case .running:
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text("Wird übernommen …").font(.caption).foregroundStyle(.secondary)
+                    }
+                case .confirmed:
+                    Text("Normalbetrieb bestätigt: Schutz aus, alle Zeitpläne deaktiviert.")
+                        .font(.caption).foregroundStyle(.secondary)
+                case .failed(let reason):
+                    Text(reason).font(.caption).foregroundStyle(.orange)
+                case nil:
+                    EmptyView()
+                }
+            } header: { Text("Normalbetrieb") }
 
             Section {
                 Toggle("Bei Wärme das Laden pausieren", isOn: Binding(
@@ -433,7 +479,11 @@ struct PreferencesView: View {
                 }
                 HStack {
                     Button(L(statusStore.isDaemonActive ? "Dienst aktualisieren" : "Dienst installieren")) { services.install() }
-                    if statusStore.isDaemonActive { Button("Dienst entfernen…", role: .destructive) { confirmUninstall = true } }
+                    // Auch ein nicht laufender, aber angemeldeter Dienst muss sich entfernen lassen.
+                    if statusStore.isDaemonActive || ServiceManager.isDaemonRegistered {
+                        Button("Dienst entfernen…", role: .destructive) { confirmUninstall = true }
+                            .disabled(isRestoringNormalOperation)
+                    }
                     if services.isBusy { ProgressView().controlSize(.small) }
                 }.disabled(services.isBusy)
                 Text("Der Hintergrunddienst benötigt Administratorrechte. Im macOS-Modus überwacht er den Akku, ohne ein eigenes Ladelimit anzuwenden.")
@@ -471,12 +521,21 @@ struct PreferencesView: View {
             } header: { Text("B-Guard") }
         }
         .formStyle(.grouped)
+        .detectingConflictingTools($conflictingTools)
+        // Wer den Schutz wieder einschaltet, soll keine veraltete Bestätigung lesen.
+        .onChange(of: configStore.config.enabled) { _, enabled in
+            if enabled && !isRestoringNormalOperation { services.normalOperation = nil }
+        }
         .task { await refreshNotificationPermission() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await refreshNotificationPermission() } }
         }
         .confirmationDialog("Hintergrunddienst entfernen?", isPresented: $confirmUninstall, titleVisibility: .visible) {
-            Button("Dienst entfernen", role: .destructive) { services.uninstall() }
+            Button("Dienst entfernen", role: .destructive) {
+                services.uninstall(policy: statusStore.status.managedPolicy) {
+                    await confirmNormalOperationByDaemon()
+                }
+            }
             Button("Abbrechen", role: .cancel) {}
         } message: {
             Text("Die Ladesteuerung wird zurückgesetzt. macOS übernimmt wieder. Dein lokaler Verlauf bleibt erhalten.")

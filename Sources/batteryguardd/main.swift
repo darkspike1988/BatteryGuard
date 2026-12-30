@@ -28,6 +28,8 @@ final class DaemonRunner: @unchecked Sendable {
     private var configurationNotice: String?
     private var adapterFlaps = BGAdapterFlapCounter()
     private var lastDecisionAdapterConnected = true
+    private var watchdog: TickWatchdog?
+    private var watchdogTimer: DispatchSourceTimer?
 
     public init(controller: BatteryController = BatteryController(), dryRun: Bool = false, isOnce: Bool = false) {
         self.controller = controller
@@ -137,6 +139,8 @@ final class DaemonRunner: @unchecked Sendable {
 
     @discardableResult
     func tick() -> BGStatus {
+        // Jede Rückkehr zählt, auch die im Schlaf: Nur ein hängender Durchlauf darf den Wächter auslösen.
+        defer { watchdog?.beat(now: ProcessInfo.processInfo.systemUptime) }
         guard !sleeping else { return BGStatus() }
         if !dryRun {
             do {
@@ -257,6 +261,9 @@ final class DaemonRunner: @unchecked Sendable {
             status.message = [status.message, wakeError].compactMap { $0 }.joined(separator: " · ")
         }
 
+        // Erst hier: Energiemodi und Schlafsperre sind oben in diesem Durchlauf abgeglichen.
+        status.releasedAll = BGRelease.releasedAll(decision: decision, powerMode: powerMode)
+
         writeStatus(status)
         return status
     }
@@ -371,8 +378,45 @@ final class DaemonRunner: @unchecked Sendable {
         #endif
     }
 
+    /// Wächter gegen eine hängende Regelschleife. Er läuft auf einer eigenen Warteschlange, weil der
+    /// Hauptthread hängen kann.
+    private func startWatchdog() {
+        let watchdog = TickWatchdog(now: ProcessInfo.processInfo.systemUptime)
+        self.watchdog = watchdog
+        let dryRun = self.dryRun
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "com.batteryguard.watchdog"))
+        // `deadline`, nicht `wallDeadline`: Auch der Timer steht im Schlaf still.
+        timer.schedule(deadline: .now() + 30, repeating: 30)
+        timer.setEventHandler {
+            guard watchdog.isStalled(now: ProcessInfo.processInfo.systemUptime) else { return }
+            // `_exit` leert keine Puffer und wartet so auf keine Sperre des hängenden Threads.
+            StallRecovery.run(restore: { DaemonRunner.restoreAfterStall(dryRun: dryRun) },
+                              deadline: 10, exit: { _exit($0) })
+        }
+        timer.resume()
+        watchdogTimer = timer
+    }
+
+    /// Wiederherstellung an allen Sperren des hängenden Threads vorbei: neuer `SMCClient` statt `.shared`,
+    /// ohne `BatteryController` und mit eigenem `ClamshellSleepGuard`.
+    private static func restoreAfterStall(dryRun: Bool) {
+        StallRecovery.restoreHardware(dryRun: dryRun, hardware: {
+            let smc = SMCClient()
+            return smc.open() ? smc : nil
+        }, sleepGuard: ClamshellSleepGuard(), report: { message in
+            // `write` statt `fputs`: Die stdio-Sperre kann beim hängenden Thread liegen.
+            let line = "[\(ISO8601DateFormatter().string(from: Date()))] [batteryguardd] Wächter: \(message)\n"
+            _ = line.withCString { write(STDERR_FILENO, $0, strlen($0)) }
+        })
+    }
+
     func startDaemon() {
+        // Der Wächter läuft vom Start an: Auch ein Hänger in PowerUI oder pmset vor dem ersten Durchlauf
+        // führt zum Neustart. Start und erster Durchlauf teilen sich die 300 s wacher Zeit; üblich sind Sekunden.
+        startWatchdog()
         log("batteryguardd gestartet (dryRun: \(dryRun)).")
+        // Vor allem, was hängen kann: Die Schlafsperre eines früheren Laufs darf nicht bestehen bleiben.
+        if !dryRun { clamshellSleep.recoverAfterCrash(logger: { [weak self] in self?.log($0) }) }
         ensureEnvironment()
 
         if !dryRun {
@@ -391,7 +435,6 @@ final class DaemonRunner: @unchecked Sendable {
         detectedSMCKeys = controller.smc.detectSupportedKeys()
         log("Erkannte SMC-Schlüssel: \(detectedSMCKeys.isEmpty ? "keine" : detectedSMCKeys.joined(separator: ", "))")
         refreshCapabilities()
-        if !dryRun { clamshellSleep.recoverAfterCrash(logger: { [weak self] in self?.log($0) }) }
         let capability = controller.smc.chargeCapability()
         log("Fähigkeitstest: " + capability.keys.sorted { $0.key < $1.key }
             .filter { $0.value != .absent }.map { "\($0.key)=\($0.value.rawValue)" }.joined(separator: ", "))

@@ -51,6 +51,7 @@ struct StatusCodingTests {
         s.daemonVersion = "9.9.9"
         s.updatedAt = date
         s.message = "Meldung"
+        s.releasedAll = true
         return s
     }
 
@@ -76,7 +77,8 @@ struct StatusCodingTests {
         let json = """
         {"percent": 55, "daemonVersion": "99.0", "highPowerModeSupported": "ja", "systemChargeLimits": {"min": 80},
          "systemChargeLimit": "80", "socPower": [1], "capabilities": 5, "capabilityChange": "neu",
-         "appleCalibrationActive": "vielleicht", "managedPolicy": {"lockSettings": true, "mode": "zukunft"}}
+         "appleCalibrationActive": "vielleicht", "managedPolicy": {"lockSettings": true, "mode": "zukunft"},
+         "releasedAll": "ja"}
         """
         let status = try BGJSON.decoder().decode(BGStatus.self, from: Data(json.utf8))
         #expect(status.percent == 55 && status.daemonVersion == "99.0")
@@ -84,5 +86,6 @@ struct StatusCodingTests {
         #expect(status.systemChargeLimit == nil && status.socPower == nil)
         #expect(status.capabilities == nil && status.capabilityChange == nil)
         #expect(status.appleCalibrationActive == nil && status.managedPolicy == nil)
+        #expect(status.releasedAll == nil)
     }
 }

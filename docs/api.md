@@ -151,6 +151,7 @@ Zusätzliche `POST /api/v1/actions`-Aktionen:
 | `delete-schedule` | `scheduleID`: UUID | Zeitplan entfernen. |
 | `stay-awake-until-limit` | `minutes`: 1–120 | Explizite befristete Wachhaltung bis zum Ziel; geeignete Ladesteuerung erforderlich. |
 | `cancel-stay-awake` | keine | Wachhaltung beenden. |
+| `normal-operation` | keine | Schutz aus, Sonderaktionen und Energiemodus-Regeln aufheben, alle Zeitpläne deaktivieren (ab 0.9.1). Grenzen und Profile bleiben. |
 
 Manuelle Ladeaktionen übersteuern Zeitpläne für zwei Stunden; aktive Pause, Volllade-, Reise- und Sonderaufträge haben zusätzlich Vorrang. Zeitpläne speichern Profilparameter als eigenen Stand. Die Wiederholungen `once`, `daily`, `weekdays`, `weekly`, `biweekly`, `monthly` und `yearly` verwenden eine gespeicherte Zeitzone. Fehlende Monatstage werden übersprungen. `catchUp: false` erlaubt das normale 30-Sekunden-Ausführungsfenster; mit `true` wird höchstens der neueste verpasste Termin bis zu sechs Stunden nachgeholt.
 

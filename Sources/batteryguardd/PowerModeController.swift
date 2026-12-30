@@ -24,7 +24,7 @@ final class PowerModeController {
         var save: ([Source: Level]?) -> Void = { _ in }
 
         static var system: Driver {
-            let stateURL = URL(fileURLWithPath: BGPaths.directory).appendingPathComponent("powermode-before.json")
+            let stateURL = URL(fileURLWithPath: BGOpenRecord.powerMode.path)
             return Driver(supportsPowerMode: {
                 guard let output = run(["-g", "custom"]) else { return false }
                 return output.split(separator: "\n").contains {
@@ -80,6 +80,9 @@ final class PowerModeController {
     /// Werte von vor B-Guards erstem Eingriff, die noch nicht zurückgesetzt sind.
     var hasSavedLevels: Bool { driver.loadSaved() != nil }
 
+    /// B-Guard hat weder gesetzte Werte noch gesicherte Vorwerte offen.
+    var isReleased: Bool { lastApplied == nil && !hasSavedLevels }
+
     /// Liest die Abschnitte „Battery Power:“ und „AC Power:“ aus `pmset -g custom`.
     /// `powermode` hat Vorrang vor `lowpowermode`, falls der Mac beides meldet.
     static func levels(inCustomSettings output: String) -> [Source: Level]? {
@@ -134,10 +137,11 @@ final class PowerModeController {
                 let reset = Dictionary(uniqueKeysWithValues: Source.allCases.map { ($0, Level.automatic) })
                 if apply(reset, dryRun: dryRun, logger: logger) {
                     logger("Energiemodus auf Automatisch zurückgesetzt (Automatik aus).")
+                    lastApplied = nil
                 } else {
+                    // Gemerkt bleiben: Der nächste Durchlauf versucht es erneut, und nichts gilt als zurückgegeben.
                     logger("Energiemodus konnte nicht zurückgesetzt werden.")
                 }
-                lastApplied = nil
             }
             return
         }

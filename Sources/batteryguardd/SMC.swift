@@ -67,7 +67,32 @@ public struct SMCKeyData: Sendable {
 public final class SMCClient: @unchecked Sendable {
     public static let shared = SMCClient()
 
-    private let selector: UInt32 = 2 // kSMCHandleYPCEvent
+    /// Der Zugriff auf AppleSMC über IOKit. Tests setzen eine Nachbildung ein und berühren die Hardware nie.
+    struct Transport {
+        /// Neue Verbindung; nil, wenn AppleSMC nicht erreichbar ist.
+        var open: () -> io_connect_t?
+        var close: (io_connect_t) -> Void
+        var call: (io_connect_t, SMCKeyData, inout SMCKeyData) -> kern_return_t
+
+        static var ioKit: Transport {
+            Transport(open: {
+                let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSMC"))
+                guard service != 0 else { return nil }
+                defer { IOObjectRelease(service) }
+                var connection: io_connect_t = 0
+                guard IOServiceOpen(service, mach_task_self_, 0, &connection) == KERN_SUCCESS else { return nil }
+                return connection
+            }, close: { IOServiceClose($0) }, call: { connection, input, output in
+                var input = input
+                var outputSize = MemoryLayout<SMCKeyData>.size
+                let selector: UInt32 = 2 // kSMCHandleYPCEvent
+                return IOConnectCallStructMethod(connection, selector, &input, MemoryLayout<SMCKeyData>.size,
+                                                 &output, &outputSize)
+            })
+        }
+    }
+
+    private let transport: Transport
     private let cmdReadBytes: UInt8 = 5
     private let cmdWriteBytes: UInt8 = 6
     private let cmdReadKeyInfo: UInt8 = 9
@@ -75,13 +100,22 @@ public final class SMCClient: @unchecked Sendable {
     private var connection: io_connect_t = 0
     private let lock = NSRecursiveLock()
     /// Die Schlüsselmenge ändert sich zur Laufzeit nicht. Nur eindeutige Antworten des SMC
-    /// (vorhanden oder „nicht gefunden“) werden zwischengespeichert, nie IOKit-Fehler.
+    /// (vorhanden oder „nicht gefunden“) werden zwischengespeichert, nie gescheiterte Abfragen.
     private var keyExistence: [String: Bool] = [:]
-    private var capabilityCache: BGChargeCapability?
+    /// Testergebnisse der eindeutig beantworteten Schlüssel.
+    private var probeCache: [String: BGSMCKeyState] = [:]
+    /// kSMCKeyNotFound. Andere Ergebnisse ungleich 0, etwa eine Kollision auf dem Bus, sagen nichts über den Schlüssel.
+    private static let keyNotFound: UInt8 = 0x84
     /// Im Probelauf wird nicht geschrieben; vorhandene Schlüssel gelten dann als `.unknown`.
     public var allowsWriteProbe = true
 
-    public init() {}
+    public convenience init() {
+        self.init(transport: .ioKit)
+    }
+
+    init(transport: Transport) {
+        self.transport = transport
+    }
 
     deinit {
         close()
@@ -96,19 +130,8 @@ public final class SMCClient: @unchecked Sendable {
             return true
         }
 
-        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSMC"))
-        guard service != 0 else {
-            return false
-        }
-        defer { IOObjectRelease(service) }
-
-        var conn: io_connect_t = 0
-        let kr = IOServiceOpen(service, mach_task_self_, 0, &conn)
-        guard kr == KERN_SUCCESS else {
-            return false
-        }
-
-        self.connection = conn
+        guard let opened = transport.open() else { return false }
+        connection = opened
         return true
     }
 
@@ -117,26 +140,30 @@ public final class SMCClient: @unchecked Sendable {
         defer { lock.unlock() }
 
         if connection != 0 {
-            IOServiceClose(connection)
+            transport.close(connection)
             connection = 0
         }
         keyExistence.removeAll()
-        capabilityCache = nil
+        probeCache.removeAll()
     }
 
     public func keyExists(_ key: String) -> Bool {
         lock.lock()
         defer { lock.unlock() }
+        return queryKey(key) ?? false
+    }
+
+    /// Ob der SMC den Schlüssel kennt; nil, wenn schon die Abfrage scheitert.
+    private func queryKey(_ key: String) -> Bool? {
         if let cached = keyExistence[key] { return cached }
-        guard ensureConnected() else { return false }
+        guard ensureConnected() else { return nil }
 
         var input = SMCKeyData()
         input.key = fourCharCode(key)
         input.data8 = cmdReadKeyInfo
         var output = SMCKeyData()
-        var outSize = MemoryLayout<SMCKeyData>.size
-        let kr = IOConnectCallStructMethod(connection, selector, &input, MemoryLayout<SMCKeyData>.size, &output, &outSize)
-        guard kr == KERN_SUCCESS else { return false }
+        guard call(input, &output) == KERN_SUCCESS,
+              output.result == 0 || output.result == Self.keyNotFound else { return nil }
         let exists = output.result == 0
         keyExistence[key] = exists
         return exists
@@ -153,9 +180,8 @@ public final class SMCClient: @unchecked Sendable {
         input.data8 = cmdReadKeyInfo
 
         var output = SMCKeyData()
-        var outSize = MemoryLayout<SMCKeyData>.size
 
-        let kr = IOConnectCallStructMethod(connection, selector, &input, MemoryLayout<SMCKeyData>.size, &output, &outSize)
+        let kr = call(input, &output)
         guard kr == KERN_SUCCESS && output.result == 0 else {
             return nil
         }
@@ -175,9 +201,8 @@ public final class SMCClient: @unchecked Sendable {
         input.data8 = cmdReadKeyInfo
 
         var output = SMCKeyData()
-        var outSize = MemoryLayout<SMCKeyData>.size
 
-        let infoKr = IOConnectCallStructMethod(connection, selector, &input, MemoryLayout<SMCKeyData>.size, &output, &outSize)
+        let infoKr = call(input, &output)
         guard infoKr == KERN_SUCCESS && output.result == 0 else {
             return nil
         }
@@ -195,9 +220,8 @@ public final class SMCClient: @unchecked Sendable {
         readInput.data8 = cmdReadBytes
 
         var readOutput = SMCKeyData()
-        var readOutSize = MemoryLayout<SMCKeyData>.size
 
-        let readKr = IOConnectCallStructMethod(connection, selector, &readInput, MemoryLayout<SMCKeyData>.size, &readOutput, &readOutSize)
+        let readKr = call(readInput, &readOutput)
         guard readKr == KERN_SUCCESS && readOutput.result == 0 else {
             return (typeStr, dataSize, [])
         }
@@ -233,9 +257,8 @@ public final class SMCClient: @unchecked Sendable {
         infoInput.data8 = cmdReadKeyInfo
 
         var infoOutput = SMCKeyData()
-        var infoOutSize = MemoryLayout<SMCKeyData>.size
 
-        let infoKr = IOConnectCallStructMethod(connection, selector, &infoInput, MemoryLayout<SMCKeyData>.size, &infoOutput, &infoOutSize)
+        let infoKr = call(infoInput, &infoOutput)
         guard infoKr == KERN_SUCCESS && infoOutput.result == 0 else {
             return .failed
         }
@@ -257,9 +280,8 @@ public final class SMCClient: @unchecked Sendable {
         }
 
         var writeOutput = SMCKeyData()
-        var writeOutSize = MemoryLayout<SMCKeyData>.size
 
-        let writeKr = IOConnectCallStructMethod(connection, selector, &writeInput, MemoryLayout<SMCKeyData>.size, &writeOutput, &writeOutSize)
+        let writeKr = call(writeInput, &writeOutput)
         if writeKr == Self.notPrivileged { return .notPrivileged }
         return writeKr == KERN_SUCCESS && writeOutput.result == 0 ? .ok : .failed
     }
@@ -306,21 +328,19 @@ public final class SMCClient: @unchecked Sendable {
         return keysToCheck.filter { keyExists($0) }
     }
 
-    /// Prüft einmal pro Verbindung, welche Steuerschlüssel tatsächlich beschreibbar sind.
+    /// Prüft je Schlüssel einmal pro Verbindung, welche Steuerschlüssel tatsächlich beschreibbar sind.
     /// Der Schreibtest schreibt den gelesenen Wert unverändert zurück und nur, wenn er einem
     /// bekannten Registerlayout entspricht.
     public func chargeCapability() -> BGChargeCapability {
         lock.lock()
         defer { lock.unlock() }
-        if let capabilityCache { return capabilityCache }
-        var keys: [String: BGSMCKeyState] = [:]
-        for key in BGChargeCapability.probedKeys {
+        var keys = probeCache
+        for key in BGChargeCapability.probedKeys where keys[key] == nil {
             keys[key] = probe(key)
+            // Nach einer gescheiterten Abfrage nichts merken, sonst gälte der Schalter dauerhaft als fehlend.
+            if keyExistence[key] != nil { probeCache[key] = keys[key] }
         }
-        let capability = BGChargeCapability(keys: keys)
-        // Ohne Verbindung nichts zwischenspeichern, sonst bliebe ein IOKit-Fehler bestehen.
-        if connection != 0 { capabilityCache = capability }
-        return capability
+        return BGChargeCapability(keys: keys)
     }
 
     private func probe(_ key: String) -> BGSMCKeyState {
@@ -348,6 +368,13 @@ public final class SMCClient: @unchecked Sendable {
 
     public var hasDischargeControl: Bool {
         chargeCapability().adapterSwitchAvailable
+    }
+
+    public var switchesKnown: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        // Wie `--restore` erst die Verbindung, dann jede Abfrage, aus der „kein Schalter“ folgen könnte.
+        return open() && BGChargeCapability.probedKeys.allSatisfy { queryKey($0) != nil }
     }
 
     public enum ControlReadback: Equatable, Sendable {
@@ -480,8 +507,7 @@ public final class SMCClient: @unchecked Sendable {
             input.data8 = 8 // kSMCGetKeyFromIndex
             input.data32 = index
             var output = SMCKeyData()
-            var outSize = MemoryLayout<SMCKeyData>.size
-            let kr = IOConnectCallStructMethod(connection, selector, &input, MemoryLayout<SMCKeyData>.size, &output, &outSize)
+            let kr = call(input, &output)
             guard kr == KERN_SUCCESS, output.result == 0 else { continue }
             let name = fourCharString(output.key)
             if !prefixes.isEmpty && !prefixes.contains(where: { name.hasPrefix($0) }) { continue }
@@ -496,6 +522,10 @@ public final class SMCClient: @unchecked Sendable {
 
     // MARK: - Private Hilfsmethoden
 
+
+    private func call(_ input: SMCKeyData, _ output: inout SMCKeyData) -> kern_return_t {
+        transport.call(connection, input, &output)
+    }
 
     private func ensureConnected() -> Bool {
         if connection != 0 { return true }

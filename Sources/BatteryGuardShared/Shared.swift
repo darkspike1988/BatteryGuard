@@ -19,7 +19,7 @@ public enum BGPaths {
 
 /// Eine Versionsquelle für App, Dienst und Bundle (build-app.sh liest sie aus dieser Datei).
 public enum BGVersion {
-    public static let current = "0.9.0"
+    public static let current = "0.9.1"
 }
 
 /// Wie das Limit durchgesetzt wird.
@@ -294,6 +294,9 @@ public struct BGStatus: Codable, Equatable, Sendable {
     public var daemonVersion: String = "0.2.0"
     public var updatedAt: Date = Date()
     public var message: String? = nil
+    /// Nach „Alles auf Normalbetrieb“: Schutz aus, alles geschrieben und nichts mehr offen.
+    /// nil bei älteren Diensten.
+    public var releasedAll: Bool? = nil
 
     public init() {}
 
@@ -342,6 +345,7 @@ public struct BGStatus: Codable, Equatable, Sendable {
         // Ohne Zeitstempel ist der Status nie frisch.
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? .distantPast
         message = try c.decodeIfPresent(String.self, forKey: .message)
+        releasedAll = try? c.decodeIfPresent(Bool.self, forKey: .releasedAll)
     }
 }
 

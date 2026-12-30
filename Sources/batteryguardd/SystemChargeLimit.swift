@@ -127,7 +127,7 @@ final class SystemChargeLimitController {
     /// Merkt sich Apples Limit vor B-Guards erstem Eingriff, um es beim Verlassen des Modus wiederherzustellen.
     private let ownershipPath: String
 
-    static let defaultOwnershipPath = BGPaths.directory + "/system-limit-original.json"
+    static let defaultOwnershipPath = BGOpenRecord.systemLimit.path
 
     init(driver: Driver = .system, ownershipPath: String = SystemChargeLimitController.defaultOwnershipPath) {
         self.driver = driver
