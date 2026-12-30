@@ -53,4 +53,4 @@
 
 ## Prüfstand
 
-463 Tests in 57 Suiten (Swift Testing) und 46 Skripttests bestanden. Das ersetzt keine Abnahme am Gerät. Offen sind: Ruhezustand über Nacht, Wärme mit Abziehen und Anstecken, Deckel zu am Monitor, Deinstallation und Neuinstallation, „Alles auf Normalbetrieb“ und ein abgebrochenes Update.
+475 Tests in 57 Suiten (Swift Testing) und 47 Skripttests bestanden. Das ersetzt keine Abnahme am Gerät. Offen sind: Ruhezustand über Nacht, Wärme mit Abziehen und Anstecken, Deckel zu am Monitor, Deinstallation und Neuinstallation, „Alles auf Normalbetrieb“ und ein abgebrochenes Update.
