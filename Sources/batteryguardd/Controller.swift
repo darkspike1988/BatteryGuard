@@ -563,6 +563,7 @@ public final class BatteryController: @unchecked Sendable {
     private var lastAppliedMagSafeLED: SMCClient.MagSafeColor?
     /// Fehlgeschlagenes LED-Ziel; erst bei neuem Ziel oder nach dem Aufwachen erneut versuchen.
     private var failedMagSafeLED: SMCClient.MagSafeColor?
+    private var switchesWereKnown = false
     private var lastHardwareCheckUptime: TimeInterval?
     private let lock = NSLock()
 
@@ -586,6 +587,14 @@ public final class BatteryController: @unchecked Sendable {
     ) -> ControllerDecision {
         lock.lock()
         defer { lock.unlock() }
+
+        // Erst jetzt alle Schalter bekannt: Frühere Schreibzugriffe können welche ausgelassen haben.
+        if !switchesWereKnown && hardware.switchesKnown {
+            switchesWereKnown = true
+            lastAppliedCharging = nil
+            lastAppliedAdapter = nil
+            lastAppliedMagSafeLED = nil
+        }
 
         let uptime = ProcessInfo.processInfo.systemUptime
         if !dryRun && (lastHardwareCheckUptime.map { uptime - $0 >= 60 } ?? true) {

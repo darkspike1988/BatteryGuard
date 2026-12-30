@@ -45,12 +45,13 @@ final class ClamshellSleepGuard {
     init(driver: Driver = .system) { self.driver = driver }
 
     /// Beim Dienststart und bei `--restore`: eine hinterlassene Schlafsperre aufheben. False, wenn
-    /// sie bestehen bleibt; dann bleibt auch der Marker für den nächsten Versuch.
+    /// sie bestehen bleibt; dann bleibt auch der Marker, und ein späterer Durchlauf versucht es erneut.
     @discardableResult
     func recoverAfterCrash(logger: (String) -> Void) -> Bool {
         guard driver.markerExists() else { return true }
         guard driver.setSleepDisabled(false) else {
             logger("Schlafsperre aus einem früheren Lauf konnte nicht aufgehoben werden.")
+            isActive = true
             return false
         }
         driver.setMarker(false)
@@ -61,42 +62,48 @@ final class ClamshellSleepGuard {
     func reconcile(wanted: Bool, pluggedIn: Bool, lidClosed: Bool?, externalDisplay: Bool = false,
                    dryRun: Bool, logger: (String) -> Void) {
         if isActive && !pluggedIn && lidClosed == true {
-            release(dryRun: dryRun, logger: logger)
+            let released = release(dryRun: dryRun, logger: logger)
             if !dryRun { driver.sleepNow() }
-            logger("Zugeklappt ohne Netzteil: Schlafsperre aufgehoben, Mac schläft sofort.")
+            if released { logger("Zugeklappt ohne Netzteil: Schlafsperre aufgehoben, Mac schläft sofort.") }
             return
         }
         let shouldDisable = wanted && pluggedIn
         if shouldDisable && !isActive {
             guard !dryRun else { logger("[DRY-RUN] Schlaf würde auch zugeklappt verhindert"); isActive = true; return }
+            // Erst der Marker: Stirbt der Dienst dazwischen, hebt der nächste Start die Sperre auf.
+            driver.setMarker(true)
             if driver.setSleepDisabled(true) {
-                driver.setMarker(true)
                 isActive = true
                 logger("Schlaf bis zum Ladelimit auch zugeklappt verhindert.")
             } else {
+                driver.setMarker(false)
                 logger("Schlafsperre konnte nicht gesetzt werden.")
             }
         } else if !shouldDisable && isActive {
-            release(dryRun: dryRun, logger: logger)
+            let released = release(dryRun: dryRun, logger: logger)
             // Ziel erreicht bei geschlossenem Deckel ohne externen Monitor: sonst bliebe der Mac zugeklappt wach.
             if lidClosed == true, !externalDisplay, !dryRun {
                 driver.sleepNow()
-                logger("Wachhalten beendet bei geschlossenem Deckel: Mac schläft.")
+                if released { logger("Wachhalten beendet bei geschlossenem Deckel: Mac schläft.") }
             }
         }
     }
 
-    func release(dryRun: Bool = false, logger: (String) -> Void = { _ in }) {
-        guard isActive else { return }
-        isActive = false
+    /// False, wenn die Sperre bestehen bleibt.
+    @discardableResult
+    func release(dryRun: Bool = false, logger: (String) -> Void = { _ in }) -> Bool {
+        guard isActive else { return true }
         if !dryRun {
-            // Scheitert das, bleibt der Marker, damit Dienststart oder `--restore` es erneut versuchen.
+            // Scheitert das, gilt die Sperre weiter als aktiv und der nächste Durchlauf versucht es erneut.
+            // Der Marker bleibt für Dienststart und `--restore`.
             guard driver.setSleepDisabled(false) else {
                 logger("Schlafsperre konnte nicht aufgehoben werden.")
-                return
+                return false
             }
             driver.setMarker(false)
         }
+        isActive = false
         logger("Schlafsperre aufgehoben.")
+        return true
     }
 }

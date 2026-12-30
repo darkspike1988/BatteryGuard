@@ -1322,3 +1322,15 @@
 "Deine IT schreibt vor, dass der Schutz an bleibt. B-Guard steuert das Laden weiter." = "Your IT requires protection to stay on. B-Guard keeps controlling charging.";
 "Dienst nicht entfernt. %@" = "Service not removed. %@";
 "Der Dienst hat den Normalbetrieb nicht bestätigt." = "The service did not confirm normal operation.";
+/* 0.9.1 */
+"Absichern und aufräumen" = "Safeguards and fixes";
+"„Alles auf Normalbetrieb“ und Warnung, wenn AlDente, BatFi oder batt ebenfalls das Laden steuern." = "“Return everything to normal” and a warning when AlDente, BatFi or batt also control charging.";
+"„Schutz aus“ gibt dein eigenes macOS-Ladelimit zurück; beim Entfernen des Dienstes bleibt nach einem Fehler alles für einen neuen Versuch erhalten." = "Turning protection off gives back your own macOS charge limit; if removing the service fails, everything is kept for another attempt.";
+"Hängt der Dienst, gibt er Netzteil und Laden frei und startet neu." = "If the service hangs, it releases the adapter and charging and restarts.";
+"Fehler beim Laden im Schlaf sowie beim Hitze- und Kälteschutz behoben." = "Fixed problems with charging during sleep and with heat and cold protection.";
+"Weniger Verbrauch: SoC-Leistung nur, solange sie angezeigt wird; der verschlüsselte Verlauf wird nicht mehr minütlich neu geschrieben." = "Lower energy use: SoC power only while it is shown; the encrypted history is no longer rewritten every minute.";
+"Neues Format für den verschlüsselten Verlauf: Versionen bis 0.9.0 halten ihn für beschädigt, legen ihn als history-recovery-* ab und beginnen leer." = "New format for the encrypted history: versions up to 0.9.0 treat it as damaged, set it aside as history-recovery-* and start empty.";
+"Erstmals sichtbar und noch nicht am Gerät abgenommen: die Auswahl „macOS-Limit“, „Einmal entladen · experimentell“, die Sperre durch IT-Vorgaben sowie Hinweise zu Apples Kalibrierung und geänderten Fähigkeiten." = "Visible for the first time and not yet accepted on hardware: the “macOS limit” choice, “Discharge once · experimental”, the lock through IT policies, and notices about Apple calibration and changed capabilities.";
+"Ein abgebrochenes Dienstupdate startet den bisherigen Dienst wieder." = "An aborted service update starts the previous service again.";
+"Hintergrunddienst 0.9.1 erforderlich." = "Background service 0.9.1 required.";
+"Der Verlaufsschlüssel im Schlüsselbund fehlt, passt nicht oder wurde nicht freigegeben. Die Datei bleibt unverändert." = "The history key in the keychain is missing, does not match or access to it was denied. The file is left unchanged.";

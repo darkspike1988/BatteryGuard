@@ -1322,3 +1322,15 @@
 "Deine IT schreibt vor, dass der Schutz an bleibt. B-Guard steuert das Laden weiter." = "Ваш ИТ-отдел требует, чтобы защита оставалась включённой. B-Guard продолжает управлять зарядкой.";
 "Dienst nicht entfernt. %@" = "Служба не удалена. %@";
 "Der Dienst hat den Normalbetrieb nicht bestätigt." = "Служба не подтвердила переход в обычный режим.";
+/* 0.9.1 */
+"Absichern und aufräumen" = "Защита и исправления";
+"„Alles auf Normalbetrieb“ und Warnung, wenn AlDente, BatFi oder batt ebenfalls das Laden steuern." = "«Вернуть всё в обычный режим» и предупреждение, если зарядкой управляют также AlDente, BatFi или batt.";
+"„Schutz aus“ gibt dein eigenes macOS-Ladelimit zurück; beim Entfernen des Dienstes bleibt nach einem Fehler alles für einen neuen Versuch erhalten." = "Отключение защиты возвращает ваш собственный лимит зарядки macOS; если удалить службу не удалось, всё сохраняется для новой попытки.";
+"Hängt der Dienst, gibt er Netzteil und Laden frei und startet neu." = "Если служба зависает, она освобождает адаптер и зарядку и перезапускается.";
+"Fehler beim Laden im Schlaf sowie beim Hitze- und Kälteschutz behoben." = "Исправлены ошибки зарядки во сне и защиты от перегрева и холода.";
+"Weniger Verbrauch: SoC-Leistung nur, solange sie angezeigt wird; der verschlüsselte Verlauf wird nicht mehr minütlich neu geschrieben." = "Меньше расход энергии: мощность SoC измеряется только пока отображается; зашифрованная история больше не переписывается каждую минуту.";
+"Neues Format für den verschlüsselten Verlauf: Versionen bis 0.9.0 halten ihn für beschädigt, legen ihn als history-recovery-* ab und beginnen leer." = "Новый формат зашифрованной истории: версии до 0.9.0 считают её повреждённой, откладывают как history-recovery-* и начинают с пустой.";
+"Erstmals sichtbar und noch nicht am Gerät abgenommen: die Auswahl „macOS-Limit“, „Einmal entladen · experimentell“, die Sperre durch IT-Vorgaben sowie Hinweise zu Apples Kalibrierung und geänderten Fähigkeiten." = "Впервые видны и ещё не проверены на устройстве: выбор «Лимит macOS», «Разрядить один раз · экспериментально», блокировка настройками ИТ и уведомления о калибровке Apple и изменённых возможностях.";
+"Ein abgebrochenes Dienstupdate startet den bisherigen Dienst wieder." = "Прерванное обновление службы снова запускает прежнюю службу.";
+"Hintergrunddienst 0.9.1 erforderlich." = "Требуется фоновая служба 0.9.1.";
+"Der Verlaufsschlüssel im Schlüsselbund fehlt, passt nicht oder wurde nicht freigegeben. Die Datei bleibt unverändert." = "Ключ истории в связке ключей отсутствует, не подходит или доступ к нему не разрешён. Файл остаётся без изменений.";

@@ -95,12 +95,12 @@ actor HistoryRepository {
     /// Ohne Schlüssel nicht als Beschädigung behandeln: Die Datei bleibt unangetastet.
     private func decrypted(_ data: Data) throws -> Data {
         guard BGHistoryCipher.isEncrypted(data) else { return data }
-        guard let cipher = readCipher() else { throw CocoaError(.fileReadNoPermission) }
+        guard let cipher = readCipher() else { throw HistoryKeyUnavailable() }
         return try cipher.open(data)
     }
 
     private func openLines(_ data: Data) throws -> (plain: Data, lineCount: Int, unreadable: Int, witness: Data) {
-        guard let cipher = readCipher() else { throw CocoaError(.fileReadNoPermission) }
+        guard let cipher = readCipher() else { throw HistoryKeyUnavailable() }
         var plain = Data()
         var witness: Data?
         var unreadable = 0
@@ -115,7 +115,7 @@ actor HistoryRepository {
             }
         }
         // Keine einzige Zeile lesbar heißt falscher Schlüssel, nicht Beschädigung.
-        guard let witness else { throw CocoaError(.fileReadNoPermission) }
+        guard let witness else { throw HistoryKeyUnavailable() }
         return (plain, lines.count, unreadable, witness)
     }
 
@@ -160,17 +160,17 @@ actor HistoryRepository {
     }
 
     /// Sichert das Original, bevor unlesbare Zeilen wegfallen. Mit Schreibschlüssel entsteht dabei keine
-    /// neue Klartextdatei: Klartextzeilen werden versiegelt, verschlüsselte (auch beschädigte) bleiben gleich.
+    /// neue Klartextdatei: Jede Zeile ohne „BGENC2:“ wird versiegelt, die übrigen (auch beschädigte) bleiben gleich.
     private func writeRecoveryCopy(with cipher: BGHistoryCipher?) throws -> URL {
         var content = try Data(contentsOf: url)
         if let cipher, !content.starts(with: BGHistoryCipher.magic) {
-            let plainFile = !BGHistoryCipher.isEncrypted(content)
+            let prefix = Data(BGHistoryCipher.lineMagic.utf8)
             content = try content.split(separator: 0x0A).reduce(into: Data()) { copy, line in
-                if plainFile || line.first == UInt8(ascii: "{") {
-                    copy.append(try cipher.sealLine(line))
-                } else {
+                if line.starts(with: prefix) {
                     copy.append(line)
                     copy.append(0x0A)
+                } else {
+                    copy.append(try cipher.sealLine(line))
                 }
             }
         }

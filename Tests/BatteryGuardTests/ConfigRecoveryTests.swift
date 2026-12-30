@@ -62,6 +62,30 @@ struct ConfigRecoveryTests {
         #expect(result.message?.contains("deaktiviert") == true)
     }
 
+    /// Die Sicherung hält den Stand vor „Alles auf Normalbetrieb“; er darf nichts wieder einschalten.
+    @Test func recoveryNeverBringsBackEnabledSchedulesOrSpecialActions() throws {
+        let (directory, configURL, backupURL) = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var config = BGConfig()
+        config.scheduledTasks = [BGScheduledTask(schedule: try ScheduledRule(id: UUID(), name: "Test",
+            timeZoneIdentifier: "UTC", startsAt: Date(timeIntervalSince1970: 1_800_000_000), recurrence: .daily),
+            enabled: true, action: BGScheduledAction(kind: .topUp))]
+        config.specialChargePlan = BGSpecialChargePlan(kind: .discharge, targetPercent: 50,
+            createdAt: Date(), expiresAt: Date().addingTimeInterval(3600))
+        config.awakeUntilLimitUntil = Date().addingTimeInterval(600)
+        config.lowPowerModeRule = .always
+        try BGJSON.encoder().encode(config).write(to: configURL)
+        _ = try BGConfigRecovery.prepare(configURL: configURL, backupURL: backupURL, requireRoot: false)
+        try Data("not json".utf8).write(to: configURL)
+        let result = try BGConfigRecovery.prepare(configURL: configURL, backupURL: backupURL, requireRoot: false)
+        #expect(result.recovered && result.usedBackup)
+        let restored = try BGConfigFile.read(at: configURL)
+        #expect(!restored.enabled)
+        #expect(restored.scheduledTasks.map(\.enabled) == [false])
+        #expect(restored.specialChargePlan == nil && restored.awakeUntilLimitUntil == nil)
+        #expect(restored.lowPowerModeRule == .off)
+    }
+
     @Test func missingBackupRestoresDisabledDefaults() throws {
         let (directory, configURL, backupURL) = try fixture()
         defer { try? FileManager.default.removeItem(at: directory) }

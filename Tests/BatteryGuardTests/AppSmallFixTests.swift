@@ -174,6 +174,20 @@ struct AppSmallFixTests {
         #expect(check([.externalPowerMissing], at: 420) == [.externalPowerMissing])
     }
 
+    @Test func missingPowerNeedsTwoSamplesAtLeastTenSecondsApart() {
+        var policy = AnomalyNotificationPolicy()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        func check(at offset: TimeInterval) -> [BGChargeAnomaly] {
+            policy.anomaliesToNotify([.externalPowerMissing], sampledAt: start.addingTimeInterval(offset))
+        }
+        #expect(check(at: 0).isEmpty)
+        #expect(check(at: 2).isEmpty)
+        #expect(check(at: 9).isEmpty)
+        // Gemessen wird ab der ersten Messung, nicht ab der letzten.
+        #expect(check(at: 10) == [.externalPowerMissing])
+        #expect(check(at: 12).isEmpty)
+    }
+
     @Test func otherAnomaliesAreNotifiedImmediatelyAndOnlyOnce() {
         var policy = AnomalyNotificationPolicy()
         #expect(policy.anomaliesToNotify([.appleCalibration], sampledAt: nil) == [.appleCalibration])

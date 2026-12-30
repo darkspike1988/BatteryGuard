@@ -79,12 +79,8 @@ public enum BGConfigRecovery {
         } catch where isContentError(error) {
             // A corrupt regular backup also cannot authorize active charging control.
         }
-        restored.enabled = false
-        restored.pauseUntil = nil
-        restored.chargeToFullOnce = false
-        restored.fullChargeUntil = nil
-        restored.travelReadyAt = nil
-        restored = restored.sanitized()
+        // Wie „Alles auf Normalbetrieb“: Die Sicherung kann Zeitpläne und Sonderaktionen von davor enthalten.
+        restored = restored.restoredToNormal()
         let replacement = try BGJSON.encoder().encode(restored)
         let quarantine = configURL.deletingLastPathComponent()
             .appendingPathComponent("config.corrupt-\(UUID().uuidString).json")

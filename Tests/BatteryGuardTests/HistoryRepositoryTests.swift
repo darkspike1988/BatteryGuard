@@ -226,7 +226,14 @@ struct HistoryRepositoryTests {
         let backups = try names(in: directory).filter { $0.hasPrefix("history-recovery-") }
         #expect(backups.count == 1)
         let backup = try #require(backups.first)
-        #expect(try Data(contentsOf: directory.appendingPathComponent(backup)) == original)
+        let saved = try Data(contentsOf: directory.appendingPathComponent(backup))
+        if index == 0 {
+            // Ohne Zeilenkennung wird die Zeile versiegelt; ihr Inhalt bleibt Byte für Byte erhalten.
+            #expect(try cipher.openLine(lines(saved)[0]) == parts[0])
+            #expect(Array(lines(saved).dropFirst()) == Array(parts.dropFirst()))
+        } else {
+            #expect(saved == original)
+        }
         #expect(await repository.recoveryNotice?.contains(backup) == true)
         #expect(lines(try Data(contentsOf: url)).count == 2)
         let reloaded = HistoryRepository(url: url, readCipher: { cipher })
@@ -424,6 +431,46 @@ struct HistoryRepositoryTests {
         #expect(content.range(of: Data("percent".utf8)) == nil)
         #expect(content.prefix(sealed.count) == sealed)
         #expect(lines(content).count == 3)
+    }
+
+    /// Auch ein Bruchstück ohne „{“ kann Messwerte enthalten.
+    @Test func copyOfEncryptedFileSealsEveryForeignLine() async throws {
+        let (directory, url) = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cipher = try makeCipher()
+        let now = wholeSecondNow()
+        let stored = samples(before: now, count: 2)
+        let sealed = try sealedLines(stored, with: cipher)
+        let fragment = Data("\"percent\":41,\"plug".utf8)
+        try (sealed + fragment + Data([0x0A])).write(to: url)
+        let repository = HistoryRepository(url: url, readCipher: { cipher }, writeCipher: { cipher })
+        #expect(try await repository.load(now: now) == stored)
+        let content = try Data(contentsOf: try #require(try recoveryCopies(in: directory).first))
+        #expect(content.range(of: Data("percent".utf8)) == nil)
+        #expect(content.prefix(sealed.count) == sealed)
+        #expect(try cipher.openLine(try #require(lines(content).last)) == fragment)
+    }
+
+    @Test func aRefusedKeyNamesTheKeychainInsteadOfAFilePermission() async throws {
+        let (directory, url) = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func message(_ body: () async throws -> Void) async -> String {
+            do { try await body(); return "" } catch { return error.localizedDescription }
+        }
+        let cipher = try makeCipher()
+        let other = try makeCipher()
+        let now = wholeSecondNow()
+        let writing = await message { _ = try HistoryKeyStore.writeCipher(enabled: true, key: { nil }) }
+        #expect(writing.contains("Schlüsselbund"))
+        try sealedLines(samples(before: now, count: 2), with: cipher).write(to: url)
+        for repository in [HistoryRepository(url: url), HistoryRepository(url: url, readCipher: { other })] {
+            let reading = await message { _ = try await repository.load(now: now) }
+            #expect(reading == writing)
+        }
+        try cipher.seal(Data("[]".utf8)).write(to: url)
+        let oldFormat = HistoryRepository(url: url)
+        let reading = await message { _ = try await oldFormat.load(now: now) }
+        #expect(reading == writing)
     }
 
     @Test(arguments: [false, true])

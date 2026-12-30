@@ -7,6 +7,17 @@ struct ChangeEntry: Identifiable {
     let title: String
     let changes: [String]
     static let history: [ChangeEntry] = [
+        .init(version: "0.9.1", title: "Absichern und aufräumen", changes: [
+            "„Alles auf Normalbetrieb“ und Warnung, wenn AlDente, BatFi oder batt ebenfalls das Laden steuern.",
+            "„Schutz aus“ gibt dein eigenes macOS-Ladelimit zurück; beim Entfernen des Dienstes bleibt nach einem Fehler alles für einen neuen Versuch erhalten.",
+            "Hängt der Dienst, gibt er Netzteil und Laden frei und startet neu.",
+            "Fehler beim Laden im Schlaf sowie beim Hitze- und Kälteschutz behoben.",
+            "Weniger Verbrauch: SoC-Leistung nur, solange sie angezeigt wird; der verschlüsselte Verlauf wird nicht mehr minütlich neu geschrieben.",
+            "Neues Format für den verschlüsselten Verlauf: Versionen bis 0.9.0 halten ihn für beschädigt, legen ihn als history-recovery-* ab und beginnen leer.",
+            "Erstmals sichtbar und noch nicht am Gerät abgenommen: die Auswahl „macOS-Limit“, „Einmal entladen · experimentell“, die Sperre durch IT-Vorgaben sowie Hinweise zu Apples Kalibrierung und geänderten Fähigkeiten.",
+            "Ein abgebrochenes Dienstupdate startet den bisherigen Dienst wieder.",
+            "Hintergrunddienst 0.9.1 erforderlich."
+        ]),
         .init(version: "0.9.0", title: "Auswerten und verwalten", changes: [
             "Lebensdauer-Analyse mit Temperaturbereich, Ladebereichen, Lade-/Entladeleistung, Kapazitäts- und Zyklustrend; PDF-Bericht.",
             "Akkustände verbundener Bluetooth-Geräte in der Diagnose.",

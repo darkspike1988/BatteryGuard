@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+@testable import BatteryGuard
 
 struct LocalizationTests {
     private static let root = URL(fileURLWithPath: #filePath)
@@ -44,6 +45,15 @@ struct LocalizationTests {
                 #expect(!value.trimmingCharacters(in: .whitespaces).isEmpty, "empty translation: \(key)")
                 #expect(Self.placeholders(key) == Self.placeholders(value), "placeholder mismatch: \(key)")
             }
+        }
+    }
+
+    @Test func theKeychainMessageIsTranslated() throws {
+        var message = ""
+        do { _ = try HistoryKeyStore.writeCipher(enabled: true, key: { nil }) }
+        catch { message = error.localizedDescription }
+        for language in ["en", "ru"] {
+            #expect(try Self.entries(language)[message] != nil, "\(language)")
         }
     }
 

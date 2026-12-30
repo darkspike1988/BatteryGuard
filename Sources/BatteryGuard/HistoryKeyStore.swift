@@ -2,6 +2,13 @@ import Foundation
 import Security
 import BatteryGuardShared
 
+/// Kein brauchbarer Verlaufsschlüssel: eigene Meldung statt der irreführenden über Dateirechte.
+struct HistoryKeyUnavailable: LocalizedError {
+    var errorDescription: String? {
+        L("Der Verlaufsschlüssel im Schlüsselbund fehlt, passt nicht oder wurde nicht freigegeben. Die Datei bleibt unverändert.")
+    }
+}
+
 /// Schlüssel für den verschlüsselten Verlauf im Anmelde-Schlüsselbund des Benutzers.
 enum HistoryKeyStore {
     static let preferenceKey = "bg.encryptHistory"
@@ -24,7 +31,7 @@ enum HistoryKeyStore {
     static func writeCipher(enabled: Bool = isEnabled,
                             key: () -> BGHistoryCipher? = { cipherCreatingKey() }) throws -> BGHistoryCipher? {
         guard enabled else { return nil }
-        guard let cipher = key() else { throw CocoaError(.fileWriteNoPermission) }
+        guard let cipher = key() else { throw HistoryKeyUnavailable() }
         return cipher
     }
 
