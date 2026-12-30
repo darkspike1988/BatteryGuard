@@ -99,6 +99,266 @@ struct HistoryRepositoryTests {
         #expect(BGHistory.decodeLines(try Data(contentsOf: url)).endsCleanly)
     }
 
+    private func makeCipher() throws -> BGHistoryCipher {
+        try BGHistoryCipher(keyData: BGHistoryCipher.newKeyData())
+    }
+
+    private func wholeSecondNow() -> Date {
+        Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
+    }
+
+    private func samples(before now: Date, count: Int) -> [BGHistorySample] {
+        (1...count).reversed().map { BGHistorySample(status: status(at: now.addingTimeInterval(Double(-60 * $0)))) }
+    }
+
+    private func sealedLines(_ samples: [BGHistorySample], with cipher: BGHistoryCipher) throws -> Data {
+        try samples.reduce(into: Data()) { $0.append(try cipher.sealLine(BGHistory.encodeLine($1))) }
+    }
+
+    private func lines(_ data: Data) -> [Data] { data.split(separator: 0x0A).map { Data($0) } }
+
+    private func names(in directory: URL) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
+    }
+
+    private final class KeyBox: @unchecked Sendable {
+        var cipher: BGHistoryCipher?
+        init(_ cipher: BGHistoryCipher?) { self.cipher = cipher }
+    }
+
+    @Test func encryptedHistoryAppendsInsteadOfRewriting() async throws {
+        let (directory, url) = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cipher = try makeCipher()
+        let now = wholeSecondNow()
+        let repository = HistoryRepository(url: url, readCipher: { cipher }, writeCipher: { cipher })
+        _ = try await repository.record(status(at: now), now: now)
+        let first = try Data(contentsOf: url)
+        _ = try await repository.record(status(at: now.addingTimeInterval(60)), now: now.addingTimeInterval(60))
+        let second = try Data(contentsOf: url)
+        #expect(second.prefix(first.count) == first)
+        #expect(second.count > first.count)
+        #expect(second.starts(with: Data(BGHistoryCipher.lineMagic.utf8)))
+        #expect(BGHistoryCipher.isEncrypted(second))
+        #expect(second.range(of: Data("\"percent\"".utf8)) == nil)
+
+        // Auch nach einem Neustart wird weiter angehängt.
+        let restarted = HistoryRepository(url: url, readCipher: { cipher }, writeCipher: { cipher })
+        let later = now.addingTimeInterval(120)
+        #expect(try await restarted.record(status(at: later), now: later).count == 3)
+        let third = try Data(contentsOf: url)
+        #expect(third.prefix(second.count) == second)
+        #expect(lines(third).count == 3)
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+    }
+
+    @Test func legacyWholeFileEncryptionIsMigratedWithoutLoss() async throws {
+        let (directory, url) = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cipher = try makeCipher()
+        let now = wholeSecondNow()
+        let expected = samples(before: now, count: 3)
+        // Zeilen im alten Ganzdatei-Format sowie das JSON-Array noch älterer Versionen.
+        for content in [try BGHistory.encodeLines(expected), try BGJSON.encoder().encode(expected)] {
+            try cipher.seal(content).write(to: url)
+            let repository = HistoryRepository(url: url, readCipher: { cipher }, writeCipher: { cipher })
+            #expect(try await repository.load(now: now) == expected)
+            let migrated = try Data(contentsOf: url)
+            #expect(migrated.starts(with: Data(BGHistoryCipher.lineMagic.utf8)))
+            #expect(lines(migrated).count == 3)
+            let reloaded = HistoryRepository(url: url, readCipher: { cipher })
+            #expect(try await reloaded.load(now: now) == expected)
+            #expect(try names(in: directory) == ["history.jsonl"])
+        }
+    }
+
+    @Test func legacyEncryptedFileIsNotRewrittenOnLoadWithoutWriteCipher() async throws {
+        let (directory, url) = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cipher = try makeCipher()
+        let now = wholeSecondNow()
+        let expected = samples(before: now, count: 3)
+        for content in [try BGHistory.encodeLines(expected), try BGJSON.encoder().encode(expected)] {
+            let original = try cipher.seal(content)
+            try original.write(to: url)
+            let repository = HistoryRepository(url: url, readCipher: { cipher })
+            #expect(try await repository.load(now: now) == expected)
+            #expect(try Data(contentsOf: url) == original)
+        }
+    }
+
+    @Test func missingKeyLeavesEncryptedLinesUntouched() async throws {
+        let (directory, url) = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cipher = try makeCipher()
+        let other = try makeCipher()
+        let now = wholeSecondNow()
+        let original = try sealedLines(samples(before: now, count: 3), with: cipher)
+        try original.write(to: url)
+        for repository in [HistoryRepository(url: url),
+                           HistoryRepository(url: url, readCipher: { other }, writeCipher: { other })] {
+            await #expect(throws: (any Error).self) { try await repository.load(now: now) }
+            await #expect(throws: (any Error).self) { try await repository.record(status(at: now), now: now) }
+        }
+        #expect(try Data(contentsOf: url) == original)
+        #expect(try names(in: directory) == ["history.jsonl"])
+    }
+
+    /// Index 0 trifft zusätzlich die Zeilenkennung am Dateianfang, sonst das Chiffrat.
+    @Test(arguments: [0, 1, 2])
+    func damagedEncryptedLineDoesNotLoseTheOthers(index: Int) async throws {
+        let (directory, url) = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cipher = try makeCipher()
+        let now = wholeSecondNow()
+        var expected = samples(before: now, count: 3)
+        var parts = lines(try sealedLines(expected, with: cipher))
+        let position = index == 0 ? 0 : 20
+        parts[index][position] = parts[index][position] == UInt8(ascii: "A") ? UInt8(ascii: "B") : UInt8(ascii: "A")
+        let original = parts.reduce(into: Data()) { $0.append($1); $0.append(0x0A) }
+        try original.write(to: url)
+        expected.remove(at: index)
+
+        let repository = HistoryRepository(url: url, readCipher: { cipher }, writeCipher: { cipher })
+        #expect(try await repository.load(now: now) == expected)
+        // Vor dem Umschreiben wird das Original gesichert.
+        let backups = try names(in: directory).filter { $0.hasPrefix("history-recovery-") }
+        #expect(backups.count == 1)
+        let backup = try #require(backups.first)
+        #expect(try Data(contentsOf: directory.appendingPathComponent(backup)) == original)
+        #expect(await repository.recoveryNotice?.contains(backup) == true)
+        #expect(lines(try Data(contentsOf: url)).count == 2)
+        let reloaded = HistoryRepository(url: url, readCipher: { cipher })
+        #expect(try await reloaded.load(now: now) == expected)
+    }
+
+    @Test func unfinishedEncryptedTailIsRepairedBeforeAppending() async throws {
+        let (directory, url) = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cipher = try makeCipher()
+        let now = wholeSecondNow()
+        let stored = samples(before: now, count: 2)
+        let complete = try sealedLines(stored, with: cipher)
+        // Abgebrochener Schreibvorgang: halbe Zeile bzw. nur das Zeilenende fehlt.
+        for original in [complete + complete.prefix(30), Data(complete.dropLast())] {
+            try original.write(to: url)
+            let repository = HistoryRepository(url: url, readCipher: { cipher }, writeCipher: { cipher })
+            #expect(try await repository.record(status(at: now), now: now).count == 3)
+            let reloaded = HistoryRepository(url: url, readCipher: { cipher })
+            #expect(try await reloaded.load(now: now).count == 3)
+        }
+    }
+
+    @Test func encryptedFileIsCompactedByItsLineCount() async throws {
+        let (directory, url) = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cipher = try makeCipher()
+        let now = wholeSecondNow()
+        let expired = (0...HistoryRepository.compactionSlack).map {
+            BGHistorySample(status: status(at: now.addingTimeInterval(-BGHistory.retention - Double(60 * ($0 + 1)))))
+        }
+        try sealedLines(expired + samples(before: now, count: 1), with: cipher).write(to: url)
+        let repository = HistoryRepository(url: url, readCipher: { cipher }, writeCipher: { cipher })
+        #expect(try await repository.record(status(at: now), now: now).count == 2)
+        #expect(lines(try Data(contentsOf: url)).count == 2)
+    }
+
+    @Test func switchingEncryptionRewritesTheFile() async throws {
+        let (directory, url) = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cipher = try makeCipher()
+        let box = KeyBox(nil)
+        let now = wholeSecondNow()
+        let repository = HistoryRepository(url: url, readCipher: { cipher }, writeCipher: { box.cipher })
+        func record(minute: Int) async throws -> Data {
+            let time = now.addingTimeInterval(Double(60 * minute))
+            _ = try await repository.record(status(at: time), now: time)
+            return try Data(contentsOf: url)
+        }
+        let plain = try await record(minute: 0)
+        #expect(!BGHistoryCipher.isEncrypted(plain))
+
+        box.cipher = cipher
+        let sealed = try await record(minute: 1)
+        #expect(sealed.starts(with: Data(BGHistoryCipher.lineMagic.utf8)))
+        #expect(sealed.range(of: Data("\"percent\"".utf8)) == nil)
+        #expect(lines(sealed).count == 2)
+
+        box.cipher = nil
+        let opened = try await record(minute: 2)
+        #expect(!BGHistoryCipher.isEncrypted(opened))
+        #expect(BGHistory.decodeLines(opened).samples.count == 3)
+        #expect(BGHistory.decodeLines(opened).invalidLines == 0)
+        #expect(try await record(minute: 3).prefix(opened.count) == opened)
+    }
+
+    @Test func keyChangeWhileRunningKeepsAllSamples() async throws {
+        let (directory, url) = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let box = KeyBox(try makeCipher())
+        let now = wholeSecondNow()
+        let repository = HistoryRepository(url: url, readCipher: { box.cipher }, writeCipher: { box.cipher })
+        func time(_ minute: Int) -> Date { now.addingTimeInterval(Double(60 * minute)) }
+        _ = try await repository.record(status(at: time(0)), now: time(0))
+        _ = try await repository.record(status(at: time(1)), now: time(1))
+
+        // Schlüssel im Schlüsselbund gelöscht, ein neuer angelegt.
+        let second = try makeCipher()
+        box.cipher = second
+        let recorded = try await repository.record(status(at: time(2)), now: time(2))
+        #expect(recorded.count == 3)
+        let reloaded = HistoryRepository(url: url, readCipher: { second }, writeCipher: { box.cipher })
+        #expect(try await reloaded.load(now: time(2)) == recorded)
+
+        // Gilt auch für den Schlüssel, mit dem nur gelesen wurde.
+        let third = try makeCipher()
+        box.cipher = third
+        _ = try await reloaded.record(status(at: time(3)), now: time(3))
+        let final = HistoryRepository(url: url, readCipher: { third })
+        #expect(try await final.load(now: time(3)).count == 4)
+        #expect(try names(in: directory) == ["history.jsonl"])
+    }
+
+    @Test func refusedKeyNeverWritesPlaintext() async throws {
+        let (directory, url) = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        // Verdrahtung der App: Verschlüsselung an, aber kein Schlüssel ergibt einen Fehler, nie „Klartext“.
+        let refused: @Sendable () throws -> BGHistoryCipher? = {
+            try HistoryKeyStore.writeCipher(enabled: true, key: { nil })
+        }
+        #expect(throws: (any Error).self) { try refused() }
+        let disabled = try HistoryKeyStore.writeCipher(enabled: false, key: { nil })
+        let writesPlain = disabled == nil
+        #expect(writesPlain)
+
+        let cipher = try makeCipher()
+        let now = wholeSecondNow()
+        let stored = samples(before: now, count: 2)
+        let plain = try BGHistory.encodeLines(stored)
+        for original in [try sealedLines(stored, with: cipher), plain, plain + Data("{\"percent\":".utf8)] {
+            try original.write(to: url)
+            let repository = HistoryRepository(url: url, readCipher: { cipher }, writeCipher: refused)
+            #expect(try await repository.load(now: now) == stored)
+            await #expect(throws: (any Error).self) { try await repository.record(status(at: now), now: now) }
+            #expect(try Data(contentsOf: url) == original)
+        }
+
+        try FileManager.default.removeItem(at: url)
+        let repository = HistoryRepository(url: url, writeCipher: refused)
+        await #expect(throws: (any Error).self) { try await repository.record(status(at: now), now: now) }
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+
+        // Auch die Übernahme der alten history.json schreibt dann nichts und behält das Original.
+        let legacy = directory.appendingPathComponent("history.json")
+        let array = try BGJSON.encoder().encode(stored)
+        try array.write(to: legacy)
+        let migrating = HistoryRepository(url: url, legacyURL: legacy, writeCipher: refused)
+        await #expect(throws: (any Error).self) { try await migrating.load(now: now) }
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        #expect(try Data(contentsOf: legacy) == array)
+    }
+
     @Test func pruningPrecedesIntervalCheckWithoutAdmittingStaleStatus() {
         let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
         let old = BGHistorySample(status: status(at: now.addingTimeInterval(-BGHistory.retention - 60)))
