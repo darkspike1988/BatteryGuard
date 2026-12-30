@@ -458,10 +458,8 @@ public final class SMCClient: @unchecked Sendable {
     /// Normalzustand wiederherstellen (Laden an, Adapter an, LED Auto)
     @discardableResult
     public func restoreNormal() -> Bool {
-        let a = !hasDischargeControl || setAdapterConnected(true)
-        let c = !hasChargeControl || setChargingEnabled(true)
-        let l = !keyExists("ACLC") || setMagSafeLED(.auto)
-        return a && c && l
+        let result = restoreSwitchesAndLED()
+        return result.switches && result.led
     }
 
     // MARK: - Diagnose (nur lesend)

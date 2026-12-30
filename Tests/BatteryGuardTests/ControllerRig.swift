@@ -9,13 +9,15 @@ final class FakeChargeHardware: ChargeHardware {
     var chargingEnabled = true
     var adapterConnected = true
     var writesSucceed = true
+    var hasMagSafeLED = false
+    var ledWritesSucceed = true
 
     init(chargeControl: Bool = true, dischargeControl: Bool = true) {
         hasChargeControl = chargeControl
         hasDischargeControl = dischargeControl
     }
 
-    func keyExists(_ key: String) -> Bool { false }
+    func keyExists(_ key: String) -> Bool { hasMagSafeLED && key == "ACLC" }
     func verifyChargingEnabled(_ expected: Bool) -> SMCClient.ControlReadback {
         chargingEnabled == expected ? .matches : .drift
     }
@@ -30,7 +32,7 @@ final class FakeChargeHardware: ChargeHardware {
         if writesSucceed { adapterConnected = connected }
         return writesSucceed
     }
-    func setMagSafeLED(_ color: SMCClient.MagSafeColor) -> Bool { writesSucceed }
+    func setMagSafeLED(_ color: SMCClient.MagSafeColor) -> Bool { writesSucceed && ledWritesSucceed }
     func restoreNormal() -> Bool {
         if writesSucceed { chargingEnabled = true; adapterConnected = true }
         return writesSucceed

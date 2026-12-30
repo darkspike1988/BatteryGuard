@@ -449,7 +449,10 @@ final class DaemonRunner: @unchecked Sendable {
 
 let args = ProcessInfo.processInfo.arguments
 
-if args.contains("--check-config-service") {
+if let option = BGDaemonArguments.unknownOption(in: args) {
+    fputs("Unbekannte Option: \(option)\n\(BGDaemonArguments.usage)\n", stderr)
+    exit(64)
+} else if args.contains("--check-config-service") {
     do {
         _ = try BGConfigClient.read()
         print("Sicherer Einstellungsdienst erreichbar; Benutzerprüfung erfolgreich.")
@@ -479,10 +482,8 @@ if args.contains("--check-config-service") {
     exit(0)
 } else if args.contains("--restore") {
     let smc = SMCClient.shared
-    _ = smc.open()
-    let restored = smc.restoreNormal()
-    // Von B-Guard umgestellte Energiemodi gehen auf den Wert vor dem ersten Eingriff zurück.
-    PowerModeController().restoreSaved(dryRun: false, logger: { print($0) })
+    let restored = BGDaemonRestore.run(hardware: smc.open() ? smc : nil, sleepGuard: ClamshellSleepGuard(),
+        powerMode: PowerModeController(), log: { print($0) }, warn: { fputs("\($0)\n", stderr) })
     guard restored else {
         fputs("Normalbetrieb konnte nicht vollständig wiederhergestellt werden.\n", stderr)
         exit(1)
