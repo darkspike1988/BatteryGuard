@@ -177,7 +177,8 @@ final class SystemChargeLimitController {
             return true
         }
         // Ohne gemerktes Original ließe sich das Limit des Nutzers nie zurückgeben: dann nichts ändern.
-        if originalLimit == nil {
+        let recordsOriginal = originalLimit == nil
+        if recordsOriginal {
             do {
                 try JSONEncoder().encode(driver.currentLimit() ?? 100)
                     .write(to: URL(fileURLWithPath: ownershipPath), options: .atomic)
@@ -186,8 +187,12 @@ final class SystemChargeLimitController {
                 return false
             }
         }
-        let success = offered ? driver.setLimit(limit) && driver.currentLimit() == limit
-                              : driver.setLimitDirect(limit) && driver.currentLimit() == limit
+        let accepted = offered ? driver.setLimit(limit) : driver.setLimitDirect(limit)
+        // Von `setMCLLimit:` abgelehnt heißt: nichts geändert. Eine eben angelegte Merkdatei bliebe sonst liegen und
+        // sperrte womöglich für immer die Deinstallation. Ein direkt geschriebener Wert kann dagegen noch wirken.
+        if offered && !accepted && recordsOriginal { try? FileManager.default.removeItem(atPath: ownershipPath) }
+        // Wie beim Zurücksetzen: Nach „100“ darf macOS auch keinen Wert melden.
+        let success = accepted && (driver.currentLimit() ?? 100) == limit
         logger?("macOS-Limit: \(offered ? "setMCLLimit" : "mclLimitValue")(\(limit)) => \(success ? "ok" : "failed")")
         return success
     }

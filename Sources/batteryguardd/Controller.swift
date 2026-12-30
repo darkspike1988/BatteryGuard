@@ -352,8 +352,10 @@ public enum ControllerLogic {
     static func evaluateSystemLimit(config: BGConfig, battery: BatteryInfo, previousDecision: ControllerDecision?,
                                     available: [Int], canHoldWithAdapterSwitch: Bool = false, now: Date) -> ControllerDecision {
         // Vor allem anderen: Das Zurückgeben braucht keine angebotenen Stufen und beendet auch einen Sonderplan.
-        if !config.enabled && !config.chargeToFullOnce {
+        if !config.enabled {
+            // Eine offene Volllade-Anforderung wird gelöscht, sonst liefe sie beim Wiedereinschalten weiter.
             var released = ControllerDecision(state: .disabled, chargingEnabled: true, adapterConnected: true,
+                                              resetChargeToFullOnce: config.chargeToFullOnce,
                                               message: "Batterieschutz deaktiviert")
             released.releasesSystemLimit = true
             released.completedSpecialRequestID = config.specialChargePlan?.requestID
@@ -378,7 +380,7 @@ public enum ControllerLogic {
             let outcome = plan.evaluate(context: BGSpecialPlanEvaluationContext(
                 percent: battery.percentAvailable ? battery.percent : nil, externalPower: power,
                 canBlockCharging: true, canDisconnectAdapter: true, allowsAdapterDisconnect: true), at: now)
-            let running = config.enabled && !config.isPaused(at: now) && outcome.isActive
+            let running = !config.isPaused(at: now) && outcome.isActive
             if running && plan.kind == .topUp {
                 if var protection = temperatureProtection(config: config, battery: battery, previousDecision: previousDecision,
                                                           minimum: minimum, plugged: plugged, canHold: canHoldWithAdapterSwitch,
@@ -402,8 +404,8 @@ public enum ControllerLogic {
             result.completedSpecialRequestID = plan.requestID
             return result
         }
-        guard config.enabled, !config.isPaused(at: now) else {
-            return decision(.disabled, limit: maximum, message: config.enabled ? nil : "Batterieschutz deaktiviert",
+        guard !config.isPaused(at: now) else {
+            return decision(.disabled, limit: maximum, message: nil,
                             reset: config.chargeToFullOnce && battery.percent >= 100)
         }
         let config = config.effective(at: now)
