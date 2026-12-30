@@ -51,7 +51,6 @@ public enum ScheduleRunner {
             } else if selected {
                 result = "skipped: newer task selected"
             } else {
-                selected = true
                 do {
                     var request = try task.action.request()
                     // Profil, Limit und Pause ändern nur Einstellungen; Sonderaktionen brauchen Steuerung.
@@ -72,6 +71,8 @@ public enum ScheduleRunner {
                     let manualOverride = next.manualOverrideUntil
                     next = try request.applying(to: next, at: now)
                     next.manualOverrideUntil = manualOverride
+                    // Erst ein angewandter Auftrag verdrängt ältere Zeitpläne.
+                    selected = true
                     result = "stored: requested action"
                 } catch {
                     // Stable bounded result codes contain no profile names or request details.

@@ -45,6 +45,15 @@ struct ScheduleRunnerTests {
         #expect(result.scheduleHistory.first?.taskID == low)
         #expect(result.scheduleHistory.count == 3)
     }
+    @Test func aFailingNewerTaskDoesNotBlockAnOlderValidOne() throws {
+        var c = BGConfig()
+        c.scheduledTasks = [try task(BGScheduledAction(kind: .hold)),
+                            try task(BGScheduledAction(kind: .limit, targetPercent: 70), age: 10, catchUp: true)]
+        let result = run(c)
+        #expect(result.upperLimit == 70)
+        #expect(result.scheduleHistory.map(\.resultString)
+                == ["failed: action unavailable or invalid", "stored: requested action"])
+    }
     @Test func missedAndFailedOccurrencesDoNotRetry() throws {
         var c = BGConfig(); c.scheduledTasks = [try task(age: 31)]
         #expect(run(c).scheduleHistory.first?.resultString == "skipped: missed occurrence")
