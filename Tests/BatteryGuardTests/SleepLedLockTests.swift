@@ -50,10 +50,12 @@ struct SleepLedLockTests {
         #expect(decide(config, battery()) == .release)
     }
 
-    @Test func systemLimitModeHoldsTheNextStepAboveTheCurrentLevel() {
+    @Test func systemLimitModeHoldsTheNextStepButNeverAboveTheTarget() {
         var config = BGConfig()
         config.stopChargingWhenSleeping = true
         config.mode = .systemLimit
+        #expect(decide(config, battery(83), lock: false) == .systemLimit(80))
+        config.upperLimit = 90
         #expect(decide(config, battery(83), lock: false) == .systemLimit(85))
         #expect(decide(config, battery(40), lock: false) == .systemLimit(80))
         #expect(SleepChargePolicy.decide(config: config, battery: battery(), hasChargeControl: false,

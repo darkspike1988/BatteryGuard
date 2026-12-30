@@ -1,0 +1,93 @@
+import Testing
+import BatteryGuardShared
+@testable import batteryguardd
+
+/// Fehler rund um Schlaf und Aufwachen.
+struct SleepFixTests {
+    func limitModeStoppingInSleep(upper: Int) -> BGConfig {
+        var config = BGConfig()
+        config.mode = .systemLimit
+        config.upperLimit = upper
+        config.lowerLimit = upper - 5
+        config.stopChargingWhenSleeping = true
+        return config
+    }
+
+    @Test func sleepNeverRaisesTheSystemLimitAboveTheTarget() {
+        let rig = ControllerRig(chargeControl: false)
+        let config = limitModeStoppingInSleep(upper: 80)
+        rig.step(config, ControllerRig.battery(83))
+        rig.sleep(config, ControllerRig.battery(83))
+        #expect(rig.limit.current == 80)
+    }
+
+    @Test(arguments: [(upper: 90, percent: 45, expected: 45), (upper: 60, percent: 70, expected: 60)])
+    func sleepWithDirectLimitsHoldsTheLevelButNotAboveTheTarget(upper: Int, percent: Int, expected: Int) {
+        let rig = ControllerRig(chargeControl: false)
+        var config = limitModeStoppingInSleep(upper: upper)
+        config.allowLimitsBelowSystemMinimum = true
+        rig.sleep(config, ControllerRig.battery(percent))
+        #expect(rig.limit.current == expected)
+    }
+
+    @Test func dischargingDoesNotTurnIntoChargingDuringSleep() {
+        let rig = ControllerRig()
+        var config = BGConfig()
+        config.activeDischargeAboveUpper = true
+        rig.step(config, ControllerRig.battery(95))
+        #expect(!rig.hardware.adapterConnected)
+        // macOS meldet das selbst getrennte Netzteil als „nicht angesteckt“.
+        rig.sleep(config, ControllerRig.battery(95, plugged: false))
+        #expect(!rig.hardware.chargingEnabled && rig.hardware.adapterConnected)
+    }
+
+    @Test func sleepReconnectsAnAdapterThatTemperatureProtectionDisconnected() {
+        let rig = ControllerRig(chargeControl: false)
+        var config = limitModeStoppingInSleep(upper: 80)
+        config.heatProtectionCelsius = 40
+        rig.step(config, ControllerRig.battery(60, temperature: 45))
+        #expect(!rig.hardware.adapterConnected)
+        // Kurz nach dem Trennen kann macOS das Netzteil noch als angesteckt melden.
+        rig.sleep(config, ControllerRig.battery(60, temperature: 45))
+        #expect(rig.hardware.adapterConnected)
+    }
+
+    @Test func chargingResumesAfterSleepBetweenTheLimits() {
+        let rig = ControllerRig()
+        rig.step(BGConfig(), ControllerRig.battery(15))
+        rig.step(BGConfig(), ControllerRig.battery(40, charging: true))
+        rig.sleep(BGConfig(), ControllerRig.battery(40, charging: true))
+        #expect(!rig.hardware.chargingEnabled)
+        rig.wake()
+        rig.step(BGConfig(), ControllerRig.battery(40))
+        #expect(rig.hardware.chargingEnabled)
+    }
+
+    @Test func holdingStaysHoldingAfterSleep() {
+        let rig = ControllerRig()
+        rig.step(BGConfig(), ControllerRig.battery(90))
+        rig.sleep(BGConfig(), ControllerRig.battery(70))
+        rig.wake()
+        rig.step(BGConfig(), ControllerRig.battery(70))
+        #expect(!rig.hardware.chargingEnabled)
+    }
+
+    @Test(arguments: [45.0, 2.0])
+    func sleepBlocksChargingWhileTooHotOrTooColdBelowTheLowerLimit(temperature: Double) {
+        let rig = ControllerRig()
+        var config = BGConfig()
+        config.lowerLimit = 50
+        config.heatProtectionCelsius = 40
+        config.coldProtectionCelsius = 5
+        rig.sleep(config, ControllerRig.battery(35, temperature: temperature))
+        #expect(!rig.hardware.chargingEnabled)
+    }
+
+    @Test func sleepStillChargesAnAlmostEmptyBatteryWhenHot() {
+        let rig = ControllerRig()
+        var config = BGConfig()
+        config.heatProtectionCelsius = 40
+        rig.sleep(config, ControllerRig.battery(10, temperature: 45))
+        #expect(rig.hardware.chargingEnabled)
+    }
+}

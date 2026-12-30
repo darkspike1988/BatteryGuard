@@ -56,8 +56,8 @@ public enum ControllerLogic {
         return "Kälteschutz aktiv: \(String(format: "%.1f", temperature))°C – Laden ab \(config.coldProtectionCelsius + Int(coldRecoveryMarginCelsius))°C"
     }
 
-    private static func needsHeatProtection(config: BGConfig, battery: BatteryInfo,
-                                            previousDecision: ControllerDecision?) -> Bool {
+    static func needsHeatProtection(config: BGConfig, battery: BatteryInfo,
+                                    previousDecision: ControllerDecision?) -> Bool {
         let wasActive = previousDecision?.heatProtectionActive == true
         let configuredThreshold = config.heatProtectionCelsius > 0 ? config.heatProtectionCelsius
             : (wasActive ? previousDecision?.heatProtectionThresholdCelsius ?? 0 : 0)
@@ -108,6 +108,7 @@ public enum ControllerLogic {
         allowsAdapterDisconnect: Bool = true,
         specialHardwareVerified: Bool = false,
         systemChargeLimits: [Int] = [],
+        resumeCharging: Bool? = nil,
         now: Date = Date()
     ) -> ControllerDecision {
         if config.mode == .systemLimit {
@@ -311,7 +312,8 @@ public enum ControllerLogic {
             if let prev = previousDecision {
                 isCharging = prev.heatProtectionActive ? true : prev.chargingEnabled
             } else {
-                isCharging = battery.isCharging
+                // Nach dem Aufwachen meldet die Hardware noch „lädt nicht“, weil der Schlaf gesperrt hat.
+                isCharging = resumeCharging ?? battery.isCharging
             }
 
             return ControllerDecision(
@@ -468,24 +470,42 @@ public enum SleepChargePolicy: Equatable, Sendable {
     case systemLimit(Int)
 
     public static func decide(config: BGConfig, battery: BatteryInfo, hasChargeControl: Bool,
-                              systemChargeLimits: [Int], now: Date = Date()) -> SleepChargePolicy {
+                              systemChargeLimits: [Int], previousDecision: ControllerDecision? = nil,
+                              now: Date = Date()) -> SleepChargePolicy {
         guard config.enabled, !config.isPaused(at: now),
-              config.mode != .native, config.mode != .direct, battery.pluggedIn, battery.percentAvailable else { return .release }
+              config.mode != .native, config.mode != .direct, battery.percentAvailable else { return .release }
         let effective = config.effective(at: now)
+        // Der Dienst kann im Schlaf nicht nachregeln: Zu heiß oder zu kalt bleibt gesperrt, außer der Akku ist fast leer.
+        if hasChargeControl, config.mode == .auto, battery.percent > ControllerLogic.temperatureReservePercent,
+           ControllerLogic.needsHeatProtection(config: effective, battery: battery, previousDecision: previousDecision)
+            || ControllerLogic.needsColdProtection(config: effective, battery: battery, previousDecision: previousDecision) {
+            return .inhibitCharging
+        }
         // Vollladen, Reise und Top Up haben Vorrang: dann wie bisher freigeben.
         guard !effective.chargeToFullOnce, effective.specialChargePlan == nil else { return .release }
         if config.mode == .systemLimit {
             // Ohne Opt-in bleibt das gesetzte macOS-Limit im Schlaf ohnehin in der Firmware aktiv.
-            guard config.stopChargingWhenSleeping,
-                  let limit = BGSystemChargeLimit.target(for: max(battery.percent, 1), available: systemChargeLimits) else { return .release }
-            return .systemLimit(limit)
+            guard config.stopChargingWhenSleeping, battery.pluggedIn,
+                  let target = BGSystemChargeLimit.target(for: effective.upperLimit, available: systemChargeLimits),
+                  let current = BGSystemChargeLimit.target(for: max(battery.percent, 1), available: systemChargeLimits)
+            else { return .release }
+            // Beim Stand halten, aber nie über das Ziel hinaus.
+            if config.allowLimitsBelowSystemMinimum {
+                return .systemLimit(max(BGSystemChargeLimit.directMinimum, min(battery.percent, effective.upperLimit)))
+            }
+            return .systemLimit(min(current, target))
         }
         guard hasChargeControl else { return .release }
+        let limited = config.mode == .auto && effective.upperLimit < 100
+        // Ohne Netzteil nur sperren, wenn das Ziel schon erreicht ist. Das gilt auch für das selbst
+        // getrennte Netzteil beim Entladen, das macOS als „nicht angesteckt“ meldet.
+        guard battery.pluggedIn else {
+            return limited && battery.percent >= effective.upperLimit ? .inhibitCharging : .release
+        }
         if config.stopChargingWhenSleeping { return .inhibitCharging }
         // Standard: Ein erreichtes Limit bleibt gesperrt, sonst lädt der Mac im Schlaf bis 100 %.
         // Unter der unteren Grenze darf er weiterladen: lieber über dem Ziel als leer aufwachen.
-        return config.mode == .auto && effective.upperLimit < 100 && battery.percent >= effective.lowerLimit
-            ? .inhibitCharging : .release
+        return limited && battery.percent >= effective.lowerLimit ? .inhibitCharging : .release
     }
 }
 
@@ -495,6 +515,8 @@ public final class BatteryController: @unchecked Sendable {
     private let hardware: ChargeHardware
     let systemLimit: SystemChargeLimitController
     private var previousDecision: ControllerDecision?
+    /// Ladeabsicht vor dem Schlaf, bis der erste Durchlauf danach entschieden hat.
+    private var resumeCharging: Bool?
     private var lastAppliedCharging: Bool?
     private var lastAppliedAdapter: Bool?
     private var lastAppliedMagSafeLED: SMCClient.MagSafeColor?
@@ -551,7 +573,8 @@ public final class BatteryController: @unchecked Sendable {
             hasChargeControl: hardware.hasChargeControl,
             hasDischargeControl: hardware.hasDischargeControl,
             allowsAdapterDisconnect: (desktop ?? DesktopEnvironment.snapshot()).allowsAdapterDisconnect,
-            systemChargeLimits: config.mode == .systemLimit ? systemLimit.availableLimits() : []
+            systemChargeLimits: config.mode == .systemLimit ? systemLimit.availableLimits() : [],
+            resumeCharging: resumeCharging
         )
 
         var controlFailed = false
@@ -636,13 +659,21 @@ public final class BatteryController: @unchecked Sendable {
                 message: "SMC-Steuerung fehlgeschlagen – Ladezustand konnte nicht angewendet werden")
         }
         previousDecision = decision
+        resumeCharging = nil
         return decision
     }
 
     /// Vor dem Schlaf: Freigabe oder, falls gewünscht, Laden angehalten lassen.
     public func prepareForSleep(config: BGConfig, battery: BatteryInfo, dryRun: Bool, logger: ((String) -> Void)? = nil) {
+        lock.lock()
+        let before = previousDecision
+        if let before {
+            resumeCharging = before.heatProtectionActive || before.chargingEnabled
+        }
+        lock.unlock()
         let policy = SleepChargePolicy.decide(config: config, battery: battery, hasChargeControl: hardware.hasChargeControl,
-            systemChargeLimits: config.mode == .systemLimit ? systemLimit.availableLimits() : [])
+            systemChargeLimits: config.mode == .systemLimit ? systemLimit.availableLimits() : [],
+            previousDecision: before)
         switch policy {
         case .release:
             if !dryRun { restoreNormal(logger: logger) }
@@ -664,8 +695,11 @@ public final class BatteryController: @unchecked Sendable {
                 restoreNormal(logger: logger)
             }
         case .systemLimit(let limit):
-            let success = systemLimit.apply(limit, dryRun: dryRun, logger: logger)
+            let success = systemLimit.apply(limit, allowDirect: config.allowLimitsBelowSystemMinimum,
+                                            dryRun: dryRun, logger: logger)
             logger?(success ? "Schlafmodus: macOS-Limit auf \(limit) % gesetzt." : "Schlafmodus: macOS-Limit unverändert.")
+            // Ein für den Temperaturschutz getrenntes Netzteil darf im Schlaf nicht getrennt bleiben.
+            if !dryRun { restoreNormal(logger: logger) }
         }
     }
 
