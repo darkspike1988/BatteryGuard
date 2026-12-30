@@ -1,4 +1,4 @@
-# B-Guard 0.6.0 (Arbeitsstand, unveröffentlicht)
+# B-Guard 0.6.0 (nicht einzeln veröffentlicht, in 0.9.1 enthalten)
 
 0.6.0 macht den Energiebedarf des Macs sichtbar und steuert die macOS-Energiemodi je Stromquelle. App und Hintergrunddienst haben Version 0.6.0; ein älterer Dienst muss über den macOS-Administratordialog aktualisiert werden.
 

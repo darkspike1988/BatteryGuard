@@ -1,4 +1,4 @@
-# B-Guard 0.6.1 (Arbeitsstand, unveröffentlicht)
+# B-Guard 0.6.1 (nicht einzeln veröffentlicht, in 0.9.1 enthalten)
 
 0.6.1 macht B-Guard auf macOS 27 nachvollziehbarer: Es erkennt Apples Akku-Kalibrierung, zeigt die Fähigkeiten mit Firmware-Version und meldet Auffälligkeiten. App und Hintergrunddienst haben Version 0.6.1.
 

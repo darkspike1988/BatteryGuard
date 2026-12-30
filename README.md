@@ -12,15 +12,11 @@ Die [Abnahmematrix und das lokale Testjournal](docs/validation/README.md) halten
 
 ## Diagnose und Wirksamkeit ab 0.5.0
 
-Version 0.5.0 beantwortet in der Übersicht, was gerade wirklich gilt: gespeichertes Ziel, vom Dienst angewendetes Ziel, macOS-Limit, Steuerungsweg sowie Monitor- und Deckelzustand. Die Diagnoseansicht zeigt Quellen und Datenqualität, Kapazitätsquote, lesende Mac-Ressourcen und bei aktivierter Aufzeichnung eine Akkugesundheit über bis zu zwölf Monate. [Umfang, Datenvertrag und offene Abnahmen](docs/diagnostics-0.4.md). App und Dienst stehen in Version 0.5.0; der Download oben verweist auf diese Version.
+Version 0.5.0 beantwortet in der Übersicht, was gerade wirklich gilt: gespeichertes Ziel, vom Dienst angewendetes Ziel, macOS-Limit, Steuerungsweg sowie Monitor- und Deckelzustand. Die Diagnoseansicht zeigt Quellen und Datenqualität, Kapazitätsquote, lesende Mac-Ressourcen und bei aktivierter Aufzeichnung eine Akkugesundheit über bis zu zwölf Monate. [Umfang, Datenvertrag und offene Abnahmen](docs/diagnostics-0.4.md).
 
-## Arbeitsstand 0.6.1 bis 0.9.1 (unveröffentlicht)
+## Neu in 0.9.1
 
-Erkennung von Apples Akku-Kalibrierung und Firmware-Änderungen, Limits unter 80 % und Einmal-Entladen im macOS-Limit-Modus, Schlafsteuerung mit Sicherheitsabschaltung, Kälteschutz, Zeitplan-Vorlagen, `bguard://`-Befehle und Kommandozeile, globale Tastenkürzel, Regeln nach WLAN, Lebensdauer-Analyse mit PDF-Bericht, Geräteakkus, IT-Vorgaben per Konfigurationsprofil, Sicherung und optional verschlüsselter Verlauf. Details: [0.6.1](docs/release-notes-0.6.1.md), [0.7.0](docs/release-notes-0.7.0.md), [0.8.0](docs/release-notes-0.8.0.md), [0.9.0](docs/release-notes-0.9.0.md), [0.9.1](docs/release-notes-0.9.1.md). Hardwareabhängige neue Wege sind gekennzeichnet; ihre physische Abnahme steht aus.
-
-## Arbeitsstand 0.6.0 (unveröffentlicht)
-
-Neuer Modus **macOS-Limit** für Macs ohne SMC-Ladesperre (macOS 27): B-Guard setzt Apples natives Ladelimit in den von macOS angebotenen Stufen (80–100 %). Low Power Mode und High Power Mode lassen sich getrennt für Akku und Netzteil steuern; High Power Mode nur auf Macs, die ihn anbieten. Die Diagnose zeigt zusätzlich Netzteil-Angaben und Prozesse mit hoher Energiewirkung, rein lesend. [Änderungen und Prüfstand](docs/release-notes-0.6.0.md). Der Download oben bleibt bis zur Veröffentlichung bei 0.5.0.
+0.9.1 fasst alles seit 0.5.0 zusammen; 0.6.0 bis 0.9.0 sind nicht einzeln erschienen. Neu sind unter anderem „Alles auf Normalbetrieb“, der Modus **macOS-Limit** für Macs ohne SMC-Ladesperre (macOS 27), die Erkennung von Apples Akku-Kalibrierung, Schlaf- und Temperaturkorrekturen, Energiemodi je Stromquelle, Zeitplan-Vorlagen, `bguard://`-Befehle, Tastenkürzel, Regeln nach WLAN, Lebensdauer-Analyse mit PDF-Bericht, Geräteakkus, IT-Vorgaben, Sicherung und optional verschlüsselter Verlauf. Details: [0.6.0](docs/release-notes-0.6.0.md), [0.6.1](docs/release-notes-0.6.1.md), [0.7.0](docs/release-notes-0.7.0.md), [0.8.0](docs/release-notes-0.8.0.md), [0.9.0](docs/release-notes-0.9.0.md), [0.9.1](docs/release-notes-0.9.1.md). Die physische Abnahme der hardwareabhängigen Wege steht aus.
 
 ## Was B-Guard ergänzt
 
@@ -87,6 +83,8 @@ Der frühere experimentelle Direktmodus ist nicht implementiert und wird nicht a
 Die veröffentlichte SHA-256-Prüfsumme liegt im selben Release als [`B-Guard.dmg.sha256`](https://github.com/darkspike1988/BatteryGuard/releases/latest/download/B-Guard.dmg.sha256). Voraussetzungen: **Apple Silicon und macOS 14 oder neuer**. Die Menüleiste bietet Ladeprofil-Auswahl, eigene Ladegrenzen, Schutz ein-/ausschalten, zeitlich pausieren und Beenden. Eine Profilwahl aktiviert B-Guard im Auto-Modus, falls zuvor nur macOS beobachtet wurde, und beendet laufendes Vollladen. Zukünftige Reisepläne bleiben erhalten. „Beenden“ schließt die App; der Dienst läuft weiter. „Schutz ausschalten“ gibt das Laden bis zur erneuten Aktivierung frei. Zeitliche Pausen enden automatisch.
 
 Diese Community-Version ist ad-hoc signiert und **nicht notarisiert**. macOS kann den ersten Start blockieren. Falls du der heruntergeladenen App vertraust, lässt sie sich nach einem Öffnungsversuch unter **Systemeinstellungen → Datenschutz & Sicherheit → Dennoch öffnen** freigeben. [Anleitung von Apple](https://support.apple.com/102445). Für eine Installation ohne diese zusätzliche Freigabe werden Developer-ID-Signierung und Notarisierung benötigt.
+
+**Update auf 0.9.1:** App und Hintergrunddienst 0.9.1 verwenden. Nach dem Ersetzen der App den Dienst in den Einstellungen mit „Dienst aktualisieren“ erneuern. Konfiguration und Verlauf bleiben erhalten. Ein verschlüsselter Verlauf ist danach für Versionen bis 0.9.0 nicht mehr lesbar; wer zurück will, schaltet die Verschlüsselung vorher aus.
 
 **Update auf 0.5.0:** App 0.5.0 und Hintergrunddienst 0.5.0 verwenden. Ein älterer Dienst muss aktualisiert werden. Nach dem Ersetzen der App den Dienst in den Einstellungen über den macOS-Administratordialog aktualisieren. Bestehende Konfiguration und Verlauf bleiben erhalten. Das WidgetKit-Widget ist nicht enthalten; die App bleibt ad-hoc signiert und nicht notarisiert.
 

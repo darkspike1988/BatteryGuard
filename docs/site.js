@@ -4,7 +4,7 @@ let view = 'overview';
 let dark = false;
 const image = document.querySelector('#app-preview');
 const alts = {
-  overview: 'B-Guard Übersicht mit Akkuwerten, wirksamem Ladeziel, Ladeprofilen und Reiseplanung. Vorschau mit Beispieldaten.',
+  overview: 'B-Guard Übersicht mit Akkustand, wirksamem Ladeziel, Begründung des Ladeverhaltens und Energiefluss. Vorschau mit Beispieldaten.',
   history: 'B-Guard Messverlauf mit Ladekurve und Auswertung. Vorschau mit Beispieldaten.'
 };
 const sizes = { overview: [1960, 2560], history: [1580, 3120] };
@@ -31,7 +31,7 @@ document.querySelector('[data-theme]').addEventListener('click', event => {
   refreshPreview();
 });
 const notes = {
-  desk: 'Schreibtisch: 55–60 %. Im Monitorbetrieb kann stattdessen das native macOS-Limit gelten.',
+  desk: 'Schreibtisch: 45–50 %. Ohne SMC-Ladesperre gilt stattdessen das native macOS-Limit (mindestens 80 %).',
   everyday: 'Alltag: 75–80 %. Ein Profil für die regelmäßige Nutzung am Netzteil.',
   mobile: 'Unterwegs: 85–90 %. Mehr Reserve; ein niedrigeres natives Limit kann das Ziel verhindern.'
 };
