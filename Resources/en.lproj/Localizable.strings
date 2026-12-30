@@ -1303,3 +1303,14 @@
 "Die untere Grenze liegt fünf Prozentpunkte darunter." = "The lower limit is five percentage points below.";
 "Ladelimit: %lld %%" = "Charge limit: %lld %%";
 "Dieser Mac hat keine separate Ladesperre: Im Modus „Automatisch“ halten Hitze- und Kälteschutz das Laden nicht an. Der Modus „macOS-Limit“ kann bremsen, solange der Mac wach ist; unter 80 % braucht er dafür den Netzteil-Schalter oder die direkten Werte." = "This Mac has no separate charge lock: in “Automatic” mode, heat and cold protection do not stop charging. The “macOS limit” mode can slow charging while the Mac is awake; below 80 % it needs the adapter switch or the direct values.";
+"Normalbetrieb" = "Normal operation";
+"Alles auf Normalbetrieb …" = "Return everything to normal…";
+"Alles auf Normalbetrieb" = "Return everything to normal";
+"Alles auf Normalbetrieb?" = "Return everything to normal?";
+"Schaltet den Schutz aus, hebt Sonderaktionen und Energiesparregeln auf und deaktiviert alle Zeitpläne. macOS lädt dann wie ohne B-Guard; dein eigenes Ladelimit wird wiederhergestellt." = "Turns protection off, cancels special actions and energy mode rules and disables all schedules. macOS then charges as it would without B-Guard; your own charge limit is restored.";
+"Schutz aus, alle Zeitpläne deaktiviert. Der Dienst übernimmt das innerhalb einer halben Minute." = "Protection is off and all schedules are disabled. The service applies this within half a minute.";
+"Bitte zuerst den Hintergrunddienst aktualisieren." = "Please update the background service first.";
+"%@ steuert ebenfalls das Laden. Bitte nur eines davon verwenden." = "%@ also controls charging. Please use only one of them.";
+"Deine IT schreibt vor, dass der Schutz an bleibt. B-Guard steuert das Laden weiter." = "Your IT requires protection to stay on. B-Guard keeps controlling charging.";
+"Dienst nicht entfernt. %@" = "Service not removed. %@";
+"Der Dienst hat den Normalbetrieb nicht bestätigt." = "The service did not confirm normal operation.";

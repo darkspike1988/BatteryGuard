@@ -488,7 +488,7 @@ public enum ControllerLogic {
 
     /// Stabile Meldung; die App erkennt daran, dass macOS das Ladelimit hält.
     public static let nativeLimitMessage = "Keine separate Ladesperre – macOS-Ladelimit übernimmt (Systemeinstellungen → Batterie)"
-    public static let restoreFailedMessage = "Eigenes macOS-Ladelimit konnte nicht wiederhergestellt werden – bitte unter Systemeinstellungen → Batterie prüfen"
+    public static let restoreFailedMessage = BGNormalOperation.restoreFailedMessage
 }
 
 

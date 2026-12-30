@@ -188,9 +188,8 @@ struct BatteryGuardApp: App {
             if !preview { lidLock.observe(fresh, enabled: UserDefaults.standard.bool(forKey: LidLockGuard.appStorageKey)) }
             if !preview {
                 NetworkRuleMonitor.shared.poll { profile in
-                    // Eine laufende Sonderaktion nicht durch eine Netzwerkregel abbrechen.
-                    guard let store = AppDelegate.configStore, store.config.specialChargePlan == nil else { return false }
-                    return (try? store.performAPIAction(.init(action: .profile, profile: profile.rawValue))) != nil
+                    guard let store = AppDelegate.configStore else { return false }
+                    return NetworkRuleMonitor.applyRule(profile, to: store)
                 }
             }
         }

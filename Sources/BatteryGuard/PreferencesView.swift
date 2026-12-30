@@ -13,6 +13,10 @@ struct PreferencesView: View {
     @Bindable private var presence = AppPresence.shared
     @Environment(\.openWindow) private var openWindow
     @State private var confirmUninstall = false
+    @State private var confirmNormalOperation = false
+    @State private var normalOperationMessage: String?
+    @State private var normalOperationFailed = false
+    @State private var conflictingTools: [String] = []
     @State private var diagnosticsError: String?
     @Environment(\.scenePhase) private var scenePhase
     @State private var notificationAuthorization: UNAuthorizationStatus?
@@ -75,10 +79,20 @@ struct PreferencesView: View {
         return (low.appliesOnBattery && high.appliesOnBattery) || (low.appliesOnAdapter && high.appliesOnAdapter)
     }
 
+    private func restoreNormalOperation() {
+        let failure = configStore.restoreNormalOperation(policy: statusStore.status.managedPolicy)
+        normalOperationFailed = failure != nil
+        normalOperationMessage = failure
+            ?? L("Schutz aus, alle Zeitpläne deaktiviert. Der Dienst übernimmt das innerhalb einer halben Minute.")
+    }
+
     var body: some View {
         Form {
             if let policy = statusStore.status.managedPolicy {
                 Section { ManagedPolicyBanner(policy: policy) }
+            }
+            if !conflictingTools.isEmpty {
+                Section { ConflictingToolsBanner(tools: conflictingTools) }
             }
             Section {
                 Picker("Ladesteuerung", selection: $configStore.config.mode) {
@@ -118,6 +132,24 @@ struct PreferencesView: View {
                 }
             } header: { Text("Ladebereich") }
             .disabled(isManagedLocked)
+
+            Section {
+                Button("Alles auf Normalbetrieb …") { confirmNormalOperation = true }
+                    .disabled(statusStore.daemonNeedsUpdate)
+                    .confirmationDialog("Alles auf Normalbetrieb?", isPresented: $confirmNormalOperation, titleVisibility: .visible) {
+                        Button("Alles auf Normalbetrieb", role: .destructive) { restoreNormalOperation() }
+                        Button("Abbrechen", role: .cancel) {}
+                    } message: {
+                        Text("Schaltet den Schutz aus, hebt Sonderaktionen und Energiesparregeln auf und deaktiviert alle Zeitpläne. macOS lädt dann wie ohne B-Guard; dein eigenes Ladelimit wird wiederhergestellt.")
+                    }
+                if statusStore.daemonNeedsUpdate {
+                    Text("Bitte zuerst den Hintergrunddienst aktualisieren.").font(.caption).foregroundStyle(.secondary)
+                }
+                if let normalOperationMessage {
+                    Text(normalOperationMessage).font(.caption)
+                        .foregroundStyle(normalOperationFailed ? Color.orange : Color.secondary)
+                }
+            } header: { Text("Normalbetrieb") }
 
             Section {
                 Toggle("Bei Wärme das Laden pausieren", isOn: Binding(
@@ -471,12 +503,22 @@ struct PreferencesView: View {
             } header: { Text("B-Guard") }
         }
         .formStyle(.grouped)
+        .detectingConflictingTools($conflictingTools)
+        // Wer den Schutz wieder einschaltet, soll keine veraltete Bestätigung lesen.
+        .onChange(of: configStore.config.enabled) { _, enabled in if enabled { normalOperationMessage = nil } }
         .task { await refreshNotificationPermission() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await refreshNotificationPermission() } }
         }
         .confirmationDialog("Hintergrunddienst entfernen?", isPresented: $confirmUninstall, titleVisibility: .visible) {
-            Button("Dienst entfernen", role: .destructive) { services.uninstall() }
+            Button("Dienst entfernen", role: .destructive) {
+                services.uninstall {
+                    if statusStore.daemonNeedsUpdate { return L("Bitte zuerst den Hintergrunddienst aktualisieren.") }
+                    return await ServiceManager.confirmNormalOperation(
+                        apply: { configStore.restoreNormalOperation(policy: statusStore.status.managedPolicy) },
+                        status: { statusStore.refreshStatus(); return statusStore.status })
+                }
+            }
             Button("Abbrechen", role: .cancel) {}
         } message: {
             Text("Die Ladesteuerung wird zurückgesetzt. macOS übernimmt wieder. Dein lokaler Verlauf bleibt erhalten.")

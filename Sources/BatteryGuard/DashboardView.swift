@@ -70,6 +70,7 @@ struct OverviewView: View {
     var updates: UpdateStore? = nil
     @Environment(\.openWindow) private var openWindow
     @State private var readyAt = Date().addingTimeInterval(12 * 3600)
+    @State private var conflictingTools: [String] = []
     @AppStorage("bg.runtimeWindow") private var runtimeWindow = 15
     private var averagedRuntime: String? {
         let status = statusStore.status
@@ -116,6 +117,9 @@ struct OverviewView: View {
                     Label(notice, systemImage: "exclamationmark.triangle")
                         .font(.callout).foregroundStyle(.orange)
                 }
+                if !conflictingTools.isEmpty {
+                    BGPanel { ConflictingToolsBanner(tools: conflictingTools) }
+                }
                 EffectivenessView(statusStore: statusStore, config: configStore.config)
                 WhyChargingView(statusStore: statusStore, configStore: configStore)
                 HStack(spacing: 12) {
@@ -153,6 +157,7 @@ struct OverviewView: View {
                 }
             }.padding(28).frame(maxWidth: 880)
         }
+        .detectingConflictingTools($conflictingTools)
     }
 
     private var profileName: String {

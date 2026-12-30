@@ -1303,3 +1303,14 @@
 "Die untere Grenze liegt fünf Prozentpunkte darunter." = "Нижняя граница на пять процентных пунктов ниже.";
 "Ladelimit: %lld %%" = "Лимит зарядки: %lld %%";
 "Dieser Mac hat keine separate Ladesperre: Im Modus „Automatisch“ halten Hitze- und Kälteschutz das Laden nicht an. Der Modus „macOS-Limit“ kann bremsen, solange der Mac wach ist; unter 80 % braucht er dafür den Netzteil-Schalter oder die direkten Werte." = "На этом Mac нет отдельной блокировки зарядки: в режиме «Автоматически» защита от перегрева и холода не останавливает зарядку. Режим «Лимит macOS» может сдерживать зарядку, пока Mac не спит; ниже 80 % для этого нужен переключатель адаптера или прямые значения.";
+"Normalbetrieb" = "Обычный режим";
+"Alles auf Normalbetrieb …" = "Вернуть всё в обычный режим…";
+"Alles auf Normalbetrieb" = "Вернуть всё в обычный режим";
+"Alles auf Normalbetrieb?" = "Вернуть всё в обычный режим?";
+"Schaltet den Schutz aus, hebt Sonderaktionen und Energiesparregeln auf und deaktiviert alle Zeitpläne. macOS lädt dann wie ohne B-Guard; dein eigenes Ladelimit wird wiederhergestellt." = "Отключает защиту, отменяет специальные действия и правила энергосбережения и выключает все расписания. После этого macOS заряжает так же, как без B-Guard; ваш собственный лимит зарядки восстанавливается.";
+"Schutz aus, alle Zeitpläne deaktiviert. Der Dienst übernimmt das innerhalb einer halben Minute." = "Защита отключена, все расписания выключены. Служба применит это в течение полуминуты.";
+"Bitte zuerst den Hintergrunddienst aktualisieren." = "Сначала обновите фоновую службу.";
+"%@ steuert ebenfalls das Laden. Bitte nur eines davon verwenden." = "%@ тоже управляет зарядкой. Используйте только что-то одно.";
+"Deine IT schreibt vor, dass der Schutz an bleibt. B-Guard steuert das Laden weiter." = "Ваш ИТ-отдел требует, чтобы защита оставалась включённой. B-Guard продолжает управлять зарядкой.";
+"Dienst nicht entfernt. %@" = "Служба не удалена. %@";
+"Der Dienst hat den Normalbetrieb nicht bestätigt." = "Служба не подтвердила переход в обычный режим.";

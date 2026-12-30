@@ -19,7 +19,7 @@ public enum BGPaths {
 
 /// Eine Versionsquelle für App, Dienst und Bundle (build-app.sh liest sie aus dieser Datei).
 public enum BGVersion {
-    public static let current = "0.9.0"
+    public static let current = "0.9.1"
 }
 
 /// Wie das Limit durchgesetzt wird.

@@ -45,23 +45,54 @@ final class ServiceManager {
         }
     }
 
-    func uninstall() {
+    /// `restore` führt „Alles auf Normalbetrieb“ aus und wartet auf den Dienst (nil bei Erfolg).
+    /// Nur dieser Weg braucht das: Das Deinstallationsskript stellt selbst alles zurück.
+    func uninstall(restore: @escaping @MainActor () async -> String?) {
         guard let service = Self.bundledDaemon, service.status != .notRegistered else {
             runScript(named: "uninstall-daemon")
             return
         }
+        guard !isBusy else { return }
         isBusy = true
         message = nil
-        // Beim Beenden stellt der Dienst über seinen SIGTERM-Failsafe den Normalbetrieb her.
-        service.unregister { [weak self] error in
-            let failure = error?.localizedDescription
-            Task { @MainActor in
-                self?.isBusy = false
-                self?.isError = failure != nil
-                self?.message = failure.map { L("Vorgang nicht abgeschlossen. %@", $0) }
-                    ?? L("Dienst entfernt. macOS übernimmt das Laden.")
+        Task {
+            // Der SIGTERM-Failsafe setzt nur die SMC-Schalter zurück, nicht macOS-Limit und Energiemodi.
+            // Ohne Freigabe läuft der Dienst nicht und kann nichts bestätigen.
+            if service.status == .enabled, let failure = await restore() {
+                isBusy = false
+                isError = true
+                message = L("Dienst nicht entfernt. %@", failure)
+                return
+            }
+            service.unregister { [weak self] error in
+                let failure = error?.localizedDescription
+                Task { @MainActor in
+                    self?.isBusy = false
+                    self?.isError = failure != nil
+                    self?.message = failure.map { L("Vorgang nicht abgeschlossen. %@", $0) }
+                        ?? L("Dienst entfernt. macOS übernimmt das Laden.")
+                }
             }
         }
+    }
+
+    /// Wendet „Alles auf Normalbetrieb“ an und wartet, bis der Dienst es bestätigt. nil bei Erfolg.
+    static func confirmNormalOperation(apply: () -> String?, status: () -> BGStatus,
+                                       timeout: Duration = .seconds(60),
+                                       interval: Duration = .seconds(1)) async -> String? {
+        if let failure = apply() { return failure }
+        let requestedAt = Date()
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while true {
+            switch BGNormalOperation.progress(status(), requestedAt: requestedAt) {
+            case .confirmed: return nil
+            case .failed(let reason): return reason
+            case .waiting: break
+            }
+            guard clock.now < deadline, (try? await Task.sleep(for: interval)) != nil else { break }
+        }
+        return L("Der Dienst hat den Normalbetrieb nicht bestätigt.")
     }
 
     private func register(_ service: SMAppService) {

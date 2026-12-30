@@ -240,6 +240,16 @@ final class ConfigStore: Sendable {
         performAction(BGChargingActionRequest(action: .cancelTravel))
     }
 
+    /// „Alles auf Normalbetrieb“: als Aktion über den Dienst, weil das normale Speichern Zeitpläne und
+    /// Wachhalten nicht überträgt. Liefert nil bei Erfolg, sonst den Fehlertext.
+    @discardableResult
+    func restoreNormalOperation(policy: BGManagedPolicy? = nil) -> String? {
+        guard performAction(BGChargingActionRequest(action: .normalOperation)) else {
+            return writeErrorMessage ?? L("Unbekannter Fehler")
+        }
+        return policy?.protectionEnabled == true ? BGNormalOperation.forcedProtectionMessage : nil
+    }
+
     func flushPendingSave() {
         guard hasPendingSave else { return }
         saveTask?.cancel()
