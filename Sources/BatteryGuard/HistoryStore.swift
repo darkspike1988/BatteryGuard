@@ -20,6 +20,8 @@ actor HistoryRepository {
     private var samples: [BGHistorySample]?
     private var linesInFile = 0
     private var format = FileFormat.rewriteNeeded
+    /// Die Datei enthält unlesbare Zeilen: Vor dem Umschreiben, das sie weglässt, ist eine Kopie nötig.
+    private var hasUnreadableLines = false
     private(set) var recoveryNotice: String?
     /// Höchstens einen Tag veralteter Zeilen in der Datei behalten, dann verdichten.
     static let compactionSlack = 1440
@@ -65,11 +67,9 @@ actor HistoryRepository {
             return []
         }
         let recent = BGHistory.recentSamples(decoded.samples, now: now)
-        let unreadable = sealed?.unreadable ?? 0
-        // Verschlüsselte Einträge erst sichern, bevor unlesbare beim Umschreiben wegfallen.
-        if (lineSealed || wholeFileSealed) && unreadable + decoded.invalidLines > 0 { try backUp(url) }
+        hasUnreadableLines = (sealed?.unreadable ?? 0) + decoded.invalidLines > 0
         let endsCleanly = lineSealed ? raw.last == 0x0A : decoded.endsCleanly
-        let damaged = unreadable + decoded.invalidLines > 0 || !endsCleanly
+        let damaged = hasUnreadableLines || !endsCleanly
         samples = recent
         linesInFile = sealed?.lineCount ?? decoded.lineCount
         if damaged || wholeFileSealed {
@@ -159,11 +159,26 @@ actor HistoryRepository {
         noteRecovery(backup)
     }
 
-    /// Kopie für den Fall, dass nur ein Teil der Datei lesbar ist; das Original bleibt bis zum Umschreiben liegen.
-    private func backUp(_ file: URL) throws {
-        let backup = recoveryURL(for: file)
-        try FileManager.default.copyItem(at: file, to: backup)
-        noteRecovery(backup)
+    /// Sichert das Original, bevor unlesbare Zeilen wegfallen. Mit Schreibschlüssel entsteht dabei keine
+    /// neue Klartextdatei: Klartextzeilen werden versiegelt, verschlüsselte (auch beschädigte) bleiben gleich.
+    private func writeRecoveryCopy(with cipher: BGHistoryCipher?) throws -> URL {
+        var content = try Data(contentsOf: url)
+        if let cipher, !content.starts(with: BGHistoryCipher.magic) {
+            let plainFile = !BGHistoryCipher.isEncrypted(content)
+            content = try content.split(separator: 0x0A).reduce(into: Data()) { copy, line in
+                if plainFile || line.first == UInt8(ascii: "{") {
+                    copy.append(try cipher.sealLine(line))
+                } else {
+                    copy.append(line)
+                    copy.append(0x0A)
+                }
+            }
+        }
+        // Bewusst kein `copyItem`: Eine Dateisperre ginge mit, und die Kopie ließe sich nicht zurücknehmen.
+        let backup = recoveryURL(for: url)
+        try content.write(to: backup, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: backup.path)
+        return backup
     }
 
     private func prepareDirectory() throws {
@@ -184,7 +199,18 @@ actor HistoryRepository {
             last = try encoded(sample, with: cipher)
             data.append(last)
         }
-        try data.write(to: url, options: .atomic)
+        // Wurde die Datei inzwischen entfernt, gibt es nichts mehr zu sichern.
+        let backup = try hasUnreadableLines && FileManager.default.fileExists(atPath: url.path)
+            ? writeRecoveryCopy(with: cipher) : nil
+        do {
+            try data.write(to: url, options: .atomic)
+        } catch {
+            // Das Original ist unverändert; sonst entstünde bei jedem Versuch eine weitere Kopie.
+            if let backup { try? FileManager.default.removeItem(at: backup) }
+            throw error
+        }
+        hasUnreadableLines = false
+        if let backup { noteRecovery(backup) }
         if cipher == nil {
             format = .plain
         } else {
