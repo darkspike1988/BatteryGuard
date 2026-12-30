@@ -49,9 +49,12 @@ final class ControllerRig {
     let limit: Limit
     let controller: BatteryController
     private let directory: URL
+    /// Ob macOS das softwareseitige Trennen gerade zulässt (nicht bei externem Monitor).
+    var allowsAdapterDisconnect = true
     var externalDisplayConnected = false
     private var desktop: DesktopEnvironment.Snapshot {
-        .init(externalDisplayConnected: externalDisplayConnected, lidClosed: false, allowsAdapterDisconnect: true)
+        .init(externalDisplayConnected: externalDisplayConnected || !allowsAdapterDisconnect, lidClosed: false,
+              allowsAdapterDisconnect: allowsAdapterDisconnect)
     }
 
     init(chargeControl: Bool = true, dischargeControl: Bool = true) {

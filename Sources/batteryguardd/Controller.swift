@@ -503,11 +503,16 @@ public enum SleepChargePolicy: Equatable, Sendable {
             if let awake = previousDecision?.systemChargeLimit { limit = min(limit, awake) }
             return .systemLimit(limit)
         }
-        guard hasChargeControl, plugged else { return .release }
+        guard hasChargeControl else { return .release }
+        let limited = config.mode == .auto && effective.upperLimit < 100
+        guard plugged else {
+            // Kurz nach dem aktiven Entladen meldet macOS das wieder verbundene Netzteil noch als getrennt.
+            return limited && effective.activeDischargeAboveUpper && battery.percent >= effective.upperLimit
+                ? .inhibitCharging : .release
+        }
         if config.stopChargingWhenSleeping { return .inhibitCharging }
         // Standard: Ein erreichtes Limit bleibt gesperrt, sonst lädt der Mac im Schlaf bis 100 %.
         // Unter der unteren Grenze darf er weiterladen: lieber über dem Ziel als leer aufwachen.
-        let limited = config.mode == .auto && effective.upperLimit < 100
         return limited && battery.percent >= effective.lowerLimit ? .inhibitCharging : .release
     }
 }
