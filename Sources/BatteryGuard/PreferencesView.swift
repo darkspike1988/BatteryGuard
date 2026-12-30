@@ -141,7 +141,7 @@ struct PreferencesView: View {
                         : L("Kälteschutz: Laden unter %lld °C sperren", configStore.config.coldProtectionCelsius),
                         value: $configStore.config.coldProtectionCelsius, in: 0...15)
                 Toggle("Laden im Schlaf angehalten lassen", isOn: $configStore.config.stopChargingWhenSleeping)
-                Text("Standardmäßig gibt B-Guard das Laden vor dem Schlaf frei. Mit dieser Option bleibt eine SMC-Ladesperre aktiv; im Modus „macOS-Limit“ wird das Limit auf die nächste Stufe über dem aktuellen Ladestand gesetzt. Vollladen, Reise und Top Up haben Vorrang. Hardware-Abnahme steht aus.")
+                Text("Standardmäßig gibt B-Guard das Laden vor dem Schlaf frei. Mit dieser Option bleibt eine SMC-Ladesperre aktiv; im Modus „macOS-Limit“ wird das Limit nahe am aktuellen Ladestand gesetzt, aber nie höher als im Wachzustand. Vollladen, Reise und Top Up haben Vorrang. Hardware-Abnahme steht aus.")
                     .font(.caption).foregroundStyle(.secondary)
             } header: { Text("Schutz") }
                 .disabled(!canConfigure)

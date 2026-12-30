@@ -961,7 +961,7 @@
 "Ladezustand anzeigen" = "Показывать состояние зарядки";
 "Aus" = "Выкл.";
 "Laden im Schlaf angehalten lassen" = "Не заряжать во время сна";
-"Standardmäßig gibt B-Guard das Laden vor dem Schlaf frei. Mit dieser Option bleibt eine SMC-Ladesperre aktiv; im Modus „macOS-Limit“ wird das Limit auf die nächste Stufe über dem aktuellen Ladestand gesetzt. Vollladen, Reise und Top Up haben Vorrang. Hardware-Abnahme steht aus." = "По умолчанию B-Guard разрешает зарядку перед сном. С этой опцией блокировка зарядки SMC остаётся активной; в режиме «Лимит macOS» лимит устанавливается на ближайшую ступень выше текущего заряда. Полная зарядка, поездка и Top Up имеют приоритет. Аппаратная проверка ещё не проведена.";
+"Standardmäßig gibt B-Guard das Laden vor dem Schlaf frei. Mit dieser Option bleibt eine SMC-Ladesperre aktiv; im Modus „macOS-Limit“ wird das Limit nahe am aktuellen Ladestand gesetzt, aber nie höher als im Wachzustand. Vollladen, Reise und Top Up haben Vorrang. Hardware-Abnahme steht aus." = "По умолчанию B-Guard разрешает зарядку перед сном. С этой опцией блокировка зарядки SMC остаётся активной; в режиме «Лимит macOS» лимит устанавливается близко к текущему заряду, но не выше, чем во время бодрствования. Полная зарядка, поездка и Top Up имеют приоритет. Аппаратная проверка ещё не проведена.";
 "Bildschirm sperren, wenn der Deckel beim Wachhalten geschlossen wird" = "Блокировать экран при закрытии крышки во время удержания без сна";
 "Gilt nur, während „Bis zum Ladelimit wachhalten“ aktiv ist und die App läuft. Sonst schläft der Mac beim Zuklappen und macOS sperrt selbst." = "Действует, только пока активно «Не засыпать до лимита зарядки» и приложение запущено. Иначе Mac засыпает при закрытии, и macOS блокирует экран сама.";
 /* 0.6.1 */

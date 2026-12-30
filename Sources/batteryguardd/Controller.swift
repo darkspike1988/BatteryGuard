@@ -466,7 +466,7 @@ public enum SleepChargePolicy: Equatable, Sendable {
     case release
     /// SMC-Ladesperre aktiv lassen; Netzteil bleibt verbunden.
     case inhibitCharging
-    /// macOS-Limit auf die nächste Stufe über dem aktuellen Ladestand setzen.
+    /// macOS-Limit nahe am Ladestand setzen, nie höher als im Wachzustand.
     case systemLimit(Int)
 
     public static func decide(config: BGConfig, battery: BatteryInfo, hasChargeControl: Bool,
