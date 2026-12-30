@@ -49,8 +49,10 @@ final class ControllerRig {
     let limit: Limit
     let controller: BatteryController
     private let directory: URL
-    private let desktop = DesktopEnvironment.Snapshot(externalDisplayConnected: false, lidClosed: false,
-                                                      allowsAdapterDisconnect: true)
+    var externalDisplayConnected = false
+    private var desktop: DesktopEnvironment.Snapshot {
+        .init(externalDisplayConnected: externalDisplayConnected, lidClosed: false, allowsAdapterDisconnect: true)
+    }
 
     init(chargeControl: Bool = true, dischargeControl: Bool = true) {
         let limit = Limit()
@@ -87,7 +89,7 @@ final class ControllerRig {
     }
 
     func sleep(_ config: BGConfig, _ battery: BatteryInfo) {
-        controller.prepareForSleep(config: config.sanitized(), battery: battery, dryRun: false)
+        controller.prepareForSleep(config: config.sanitized(), battery: battery, dryRun: false, desktop: desktop)
     }
 
     /// Wie `main.swift` nach dem Aufwachen.
