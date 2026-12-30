@@ -40,6 +40,9 @@ final class StatusStore: Sendable {
     /// Sichtbare Fenster (Menü, Übersicht) brauchen schnelle Werte; sonst genügen die
     /// Benachrichtigungen des Dienstes plus eine seltene Sicherheitsabfrage.
     private var foregroundClients = 0
+    /// Fenster von Menü und Übersicht, die gerade zu sehen sind. `onDisappear` allein reicht dafür
+    /// nicht: Abgelegte und verdeckte Fenster behalten es aus.
+    private var visibleWindows: Set<UUID> = []
     static let foregroundInterval: Duration = .seconds(2)
     static let backgroundInterval: Duration = .seconds(60)
     var pollingInterval: Duration { foregroundClients > 0 ? Self.foregroundInterval : Self.backgroundInterval }
@@ -89,14 +92,21 @@ final class StatusStore: Sendable {
         #endif
     }
 
+    func setWindowVisible(_ visible: Bool, for window: UUID) {
+        let wasVisible = !visibleWindows.isEmpty
+        if visible { visibleWindows.insert(window) } else { visibleWindows.remove(window) }
+        // Sofort melden, damit der Wert nicht erst mit der nächsten Abfrage kommt.
+        if !wasVisible && visible && isForeground { demandSoCPower() }
+    }
+
     /// Der Dienst misst die SoC-Leistung nur auf Anfrage.
     func demandSoCPower() {
         postSoCDemand()
     }
 
-    /// Offenes Menü oder Übersicht, sonst nur als Zusatzwert neben dem sichtbaren Menüleistensymbol.
+    /// Sichtbares Menü oder Übersicht, sonst nur als Zusatzwert neben dem sichtbaren Menüleistensymbol.
     private var showsSoCPower: Bool {
-        if isForeground { return true }
+        if isForeground && !visibleWindows.isEmpty { return true }
         guard preferences.object(forKey: "bg.showMenuBarIcon") as? Bool ?? true else { return false }
         let extras = preferences.string(forKey: MenuBarExtraItem.appStorageKey) ?? ""
         return MenuBarExtraItem.decode(extras).contains(.socPower)

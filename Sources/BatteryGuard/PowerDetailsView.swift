@@ -80,7 +80,7 @@ struct PowerDetailsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
-        .background(WindowVisibilityReader(isVisible: $windowVisible))
+        .background(WindowVisibilityReader { windowVisible = $0 })
         // Ein Wechsel der Sichtbarkeit bricht die Schleife ab oder startet sie neu.
         .task(id: windowVisible) { if windowVisible { await refreshLoop() } }
     }
@@ -111,38 +111,6 @@ struct PowerDetailsView: View {
             self.consumers = consumers
             sampledAt = Date()
             try? await Task.sleep(for: .seconds(10))
-        }
-    }
-}
-
-/// Meldet, ob das Fenster der Ansicht zu sehen ist: nicht geschlossen, abgelegt oder vollständig verdeckt.
-private struct WindowVisibilityReader: NSViewRepresentable {
-    @Binding var isVisible: Bool
-
-    func makeNSView(context: Context) -> Probe {
-        let probe = Probe()
-        probe.onChange = { isVisible = $0 }
-        return probe
-    }
-
-    func updateNSView(_ probe: Probe, context: Context) {}
-
-    final class Probe: NSView {
-        var onChange: ((Bool) -> Void)?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: nil)
-            if let window {
-                NotificationCenter.default.addObserver(self, selector: #selector(report),
-                    name: NSWindow.didChangeOcclusionStateNotification, object: window)
-            }
-            // Erst nach dem laufenden Aufbau melden: SwiftUI verbietet Zustandsänderungen währenddessen.
-            Task { @MainActor [weak self] in self?.report() }
-        }
-
-        @objc private func report() {
-            onChange?(window?.occlusionState.contains(.visible) == true)
         }
     }
 }
