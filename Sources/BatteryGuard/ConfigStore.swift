@@ -37,6 +37,9 @@ final class ConfigStore: Sendable {
     /// `maximumSaveAttempts` verworfen, damit Dienständerungen wieder sichtbar werden.
     private var failedSaveAttempts = 0
     private var keepsSaveError = false
+    /// Fehler einer Aktion bleiben trotz Statusabfragen kurz sichtbar.
+    private var actionError: (message: String, until: Date)?
+    static let actionErrorDuration: TimeInterval = 30
     static let maximumSaveAttempts = 5
     
     init(loadImmediately: Bool = true, persistenceEnabled: Bool = true,
@@ -49,7 +52,7 @@ final class ConfigStore: Sendable {
         self.isInitialLoad = false
     }
     
-    func loadConfig() {
+    func loadConfig(now: Date = Date()) {
         guard !hasPendingSave else { return }
         let wasInitialLoad = isInitialLoad
         isInitialLoad = true
@@ -69,8 +72,9 @@ final class ConfigStore: Sendable {
             observeLimit(clean.upperLimit)
             if self.config != clean { self.config = clean }
             if !keepsSaveError {
-                self.hasWriteError = false
-                self.writeErrorMessage = nil
+                let held = actionError.flatMap { now < $0.until ? $0.message : nil }
+                self.hasWriteError = held != nil
+                self.writeErrorMessage = held
             }
         } catch {
             self.hasWriteError = true
@@ -120,6 +124,7 @@ final class ConfigStore: Sendable {
             hasPendingSave = false
             failedSaveAttempts = 0
             keepsSaveError = false
+            actionError = nil
             self.hasWriteError = false
             self.writeErrorMessage = nil
         } catch {
@@ -167,10 +172,15 @@ final class ConfigStore: Sendable {
             }
             return true
         } catch {
-            hasWriteError = true
-            writeErrorMessage = error.localizedDescription
+            showActionError(error.localizedDescription)
             return false
         }
+    }
+
+    private func showActionError(_ message: String) {
+        actionError = (message, Date().addingTimeInterval(Self.actionErrorDuration))
+        hasWriteError = true
+        writeErrorMessage = message
     }
 
     /// The API must return success only after the shared daemon has accepted the save.
@@ -185,6 +195,7 @@ final class ConfigStore: Sendable {
         observeLimit(saved.upperLimit)
         isInitialLoad = wasInitialLoad
         keepsSaveError = false
+        actionError = nil
         hasWriteError = false
         writeErrorMessage = nil
         return saved
@@ -203,8 +214,7 @@ final class ConfigStore: Sendable {
     func pause(for duration: TimeInterval) {
         guard duration.isFinite, duration >= 60, duration <= 720 * 60,
               duration.truncatingRemainder(dividingBy: 60) == 0 else {
-            hasWriteError = true
-            writeErrorMessage = L("Eine Pause muss zwischen 1 und 720 ganzen Minuten dauern.")
+            showActionError(L("Eine Pause muss zwischen 1 und 720 ganzen Minuten dauern."))
             return
         }
         performAction(BGChargingActionRequest(action: .pause, minutes: Int(duration / 60)))
